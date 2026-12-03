@@ -1815,6 +1815,17 @@
      Type=Application
      Categories=System
    #+end_src
+** Lock laptop screen
+   #+begin_src conf :tangle ~/.local/share/applications/lock-laptop-screen.desktop
+     [Desktop Entry]
+     Name=Lock Screen
+     Comment=Lock screen
+     Exec=xfce4-screensaver-command -l
+     Icon= /home/gregj/.local/share/pixmaps/screen-lock-icon-1.png
+     Terminal=false
+     Type=Application
+     Categories=System
+   #+end_src
 ** Switchy McSwitchface
    #+begin_src conf :tangle ~/.local/share/applications/switchy.desktop
      [Desktop Entry]
