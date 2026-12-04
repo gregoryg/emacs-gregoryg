@@ -597,9 +597,200 @@ NOTE: commit 5d6312f on 2026-08-23 adds the ability to selectively activate MCP 
     choose its own models.  Under pi, OpenRouter's free-model router
     (=openrouter/free=) handles Home Assistant requests well and quickly.
 
-    #+begin_src bash :tangle ~/bin/play-something.sh :shebang #!/usr/bin/env bash
-      exec "${0%/*}/skill-run" --timeout 90 --allow spotify-cli \
-           --skill ~/projects/ai/AIPIHKAL/skills/spotify-cli -- "$@"
+**** Control Spotify
+play-something.sh: three-tier Spotify Connect launcher.
+
+Tier 0 (~0.5s, zero LLM): instant transport, status, volume, and transfer
+
+Tier 1 (~3-4s, claude:haiku): natural-language playback via spotify-cli
+
+Tier 2 (--curate or long/playlist-building prompts, claude:sonnet,
+300s): deep music discovery and playlist curation
+
+In reality, curation and deeper co-exploration with an LLM is better
+done in a conversational context rather than a one-shot script
+
+    #+begin_src bash :tangle ~/bin/play-something.sh :shebang #!/usr/bin/env bash :results none
+      set -euo pipefail
+
+      SPOTIFY_CLI="${SPOTIFY_CLI_BIN:-spotify-cli}"
+      SKILL_RUN="${0%/*}/skill-run"
+      SPOTIFY_SKILL="$HOME/projects/ai/AIPIHKAL/skills/spotify-cli"
+      HOME_SKILL="$HOME/projects/ai/AIPIHKAL/skills/casona-ranona-home"
+
+      usage() {
+          cat <<'EOF'
+      Usage: play-something.sh [OPTIONS] REQUEST...
+
+      Three-tier Spotify Connect control:
+        - Transport/status/volume/transfer run directly via spotify-cli (~0.5s, no LLM)
+        - Natural-language playback runs via fast LLM (default: claude/haiku)
+        - Deep playlist curation runs via --curate or auto-escalation (default: claude/sonnet)
+
+      Options:
+        -f, --fast     Force Tier 1 fast LLM (skip auto-escalation)
+        -c, --curate   Force Tier 2 deep curation model (timeout 300s)
+        --dry-run      Show which tier and command would run without executing
+        -h, --help     Show this help
+
+      Environment overrides:
+        SKILL_HARNESS  claude (default) or pi
+        SKILL_MODEL    override the chosen tier's model
+      EOF
+      }
+
+      force_mode=""
+      dry_run=false
+
+      while (($#)); do
+          case "$1" in
+              -f|--fast)    force_mode=fast; shift ;;
+              -c|--curate)  force_mode=curate; shift ;;
+              --dry-run)    dry_run=true; shift ;;
+              -h|--help)    usage; exit 0 ;;
+              --)           shift; break ;;
+              -*)           printf 'play-something.sh: unknown option: %s\n' "$1" >&2; usage >&2; exit 2 ;;
+              ,*)            break ;;
+          esac
+      done
+
+      request="$*"
+      if [[ -z "${request//[[:space:]]/}" ]]; then
+          if [[ -t 0 ]]; then
+              read -r -p "Play: " request || exit 0
+          else
+              request=$(cat)
+          fi
+      fi
+      [[ -n "${request//[[:space:]]/}" ]] || { usage >&2; exit 2; }
+
+      resolve_device() {
+          local norm=$1
+          case "$norm" in
+              kitchen|"kitchen speaker"|"kitchen speakers")
+                  printf '%s\t%s\n' "f02e9b67c561fd4ba27baede3ac0d669e3605652" "Kitchen" ;;
+              "pancho + lefty"|"pancho and lefty"|"poncho and lefty"|"poncho + lefty"|"lefty and pancho"|"lefty + pancho"|"lefty and poncho"|bedroom|"bedroom speakers")
+                  printf '%s\t%s\n' "d8af1fb21efb27793b55b31d2b3e4c74e113f796" "Pancho + Lefty" ;;
+              "music room"|"music room speaker"|"music room speakers"|"north living room")
+                  printf '%s\t%s\n' "928bd169ef769ef083ee9dbcab2c4e28a5c7e528" "Music Room" ;;
+              "rozi office"|"rozi's office"|"rozis office"|"rosie office"|"rosie's office"|"rochelle's office")
+                  printf '%s\t%s\n' "3c9a855de1f6f7087a144d9d4dd2a66f16673723" "Rozi Office" ;;
+              excession|laptop|"this computer"|computer)
+                  printf '%s\t%s\n' "008afef11e0d804b86c7e72974015f06013a7158" "excession" ;;
+              panchosanza|"pancho sanza"|phone|"my phone"|"greg's phone"|"gregs phone")
+                  printf '%s\t%s\n' "167c8576bfce8918e0dd544f298b71800914cec9" "PanchoSanza" ;;
+              ,*)
+                  return 1 ;;
+          esac
+      }
+
+      run_tier0() {
+          local label=$1
+          shift
+          if "$dry_run"; then
+              printf '[tier-0] %s: %s\n' "$label" "$*"
+              return 0
+          fi
+          "$@" >/dev/null
+          printf '%s\n' "$label"
+      }
+
+      # Normalize for Tier 0 matching: lowercase, drop edge punctuation/fillers, collapse spaces.
+      norm=$(printf '%s' "$request" \
+          | tr '[:upper:]' '[:lower:]' \
+          | sed -E "s/[?!.,;:]+/ /g; s/^[[:space:]]+//; s/[[:space:]]+$//; s/[[:space:]]+/ /g" \
+          | sed -E "s/^(please|hey|uh|goddammit|god damn it|o grand poobah|oh grand poobah) //; s/ (please|thank you|thanks|goddammit|god damn it|o grand poobah|oh grand poobah)$//")
+
+      if [[ -z "$force_mode" ]]; then
+          case "$norm" in
+              pause|stop|"pause music"|"stop music"|"pause spotify"|"stop spotify"|"pause playback")
+                  run_tier0 "Paused." "$SPOTIFY_CLI" --compact playback pause
+                  exit 0 ;;
+              play|resume|unpause|"resume music"|"resume spotify"|"resume playback"|"play music")
+                  run_tier0 "Resumed." "$SPOTIFY_CLI" --compact playback play
+                  exit 0 ;;
+              next|skip|"next track"|"next song"|"skip track"|"skip song"|"skip this")
+                  run_tier0 "Skipped to next track." "$SPOTIFY_CLI" --compact playback next
+                  exit 0 ;;
+              prev|previous|back|"previous track"|"previous song"|"go back")
+                  run_tier0 "Previous track." "$SPOTIFY_CLI" --compact playback previous
+                  exit 0 ;;
+              "what's playing"|"whats playing"|"what is playing"|"now playing"|current|"current track"|"current song")
+                  if "$dry_run"; then
+                      printf '[tier-0] current: %s --compact playback current\n' "$SPOTIFY_CLI"
+                      exit 0
+                  fi
+                  cur=$("$SPOTIFY_CLI" --compact playback current)
+                  if [[ -z "${cur//[[:space:]]/}" ]] || ! jq -e '.item // .track // .is_playing' >/dev/null 2>&1 <<<"$cur"; then
+                      echo "Nothing is playing."
+                  else
+                      jq -r '
+                        (.item // .track // {}) as $it |
+                        ($it.name // "Unknown track") as $title |
+                        (($it.artists // []) | map(.name) | join(", ")) as $artists |
+                        (.device.name // "") as $dev |
+                        (if .is_playing then "Playing" else "Paused" end) as $st |
+                        "\($st): \($title)\(if $artists != "" then " — " + $artists else "" end)\(if $dev != "" then " (" + $dev + ")" else "" end)"
+                      ' <<<"$cur"
+                  fi
+                  exit 0 ;;
+          esac
+
+          if [[ "$norm" =~ ^(set[[:space:]]+)?volume([[:space:]]+to)?[[:space:]]+([0-9]{1,3})%?$ ]]; then
+              vol="${BASH_REMATCH[3]}"
+              if (( vol >= 0 && vol <= 100 )); then
+                  run_tier0 "Volume set to ${vol}%." "$SPOTIFY_CLI" --compact playback volume "$vol"
+                  exit 0
+              fi
+          fi
+
+          if [[ "$norm" =~ ^(move|transfer|switch|send)([[:space:]]+(music|playback|spotify|it))?([[:space:]]+(to|on|onto))?([[:space:]]+the)?[[:space:]]+(.+)$ ]]; then
+              target="${BASH_REMATCH[7]}"
+              if resolved=$(resolve_device "$target"); then
+                  IFS=$'\t' read -r dev_id dev_name <<<"$resolved"
+                  run_tier0 "Transferred playback to ${dev_name}." "$SPOTIFY_CLI" --compact devices transfer "$dev_id" --play
+                  exit 0
+              fi
+          fi
+      fi
+
+      # Decide Tier 1 (fast playback) vs Tier 2 (deep curation)
+      tier=fast
+      if [[ "$force_mode" == "curate" ]]; then
+          tier=curate
+      elif [[ "$force_mode" != "fast" ]]; then
+          if (( ${#request} > 180 )) || [[ "$norm" =~ (make[[:space:]]+(me[[:space:]]+)?a[[:space:]]+playlist|build[[:space:]]+(me[[:space:]]+)?a[[:space:]]+playlist|create[[:space:]]+(me[[:space:]]+)?a[[:space:]]+playlist|curate|discovery|playlist[[:space:]]+of[[:space:]]+artists) ]]; then
+              tier=curate
+          fi
+      fi
+
+      harness="${SKILL_HARNESS:-claude}"
+      if [[ "$tier" == "curate" ]]; then
+          timeout_s=300
+          claude_model="sonnet"
+          pi_model="openai-codex/gpt-5.6-terra"
+      else
+          timeout_s=60
+          claude_model="haiku"
+          pi_model="openai-codex/gpt-5.6-terra"
+      fi
+
+      if "$dry_run"; then
+          printf '[tier-%s] SKILL_HARNESS=%s claude=%s pi=%s timeout=%ss request=%s\n' \
+              "$([[ $tier == curate ]] && echo 2-curate || echo 1-fast)" \
+              "$harness" "${SKILL_MODEL:-$claude_model}" "${SKILL_MODEL:-$pi_model}" "$timeout_s" "$request"
+          exit 0
+      fi
+
+      export SKILL_HARNESS="$harness"
+      exec "$SKILL_RUN" \
+          --timeout "$timeout_s" \
+          --claude-model "$claude_model" \
+          --pi-model "$pi_model" \
+          --allow spotify-cli \
+          --skill "$SPOTIFY_SKILL" \
+          --skill "$HOME_SKILL" \
+          -- "$request"
     #+end_src
 
     #+begin_src bash :tangle ~/bin/ha-assist.sh :shebang #!/usr/bin/env bash
