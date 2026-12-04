@@ -793,11 +793,147 @@ done in a conversational context rather than a one-shot script
           -- "$request"
     #+end_src
 
-    #+begin_src bash :tangle ~/bin/ha-assist.sh :shebang #!/usr/bin/env bash
-      exec "${0%/*}/skill-run" --timeout 90 --pi-model openrouter/free --allow hass-cli \
-           --skill ~/projects/ai/AIPIHKAL/skills/casona-ranona-home \
-           --skill ~/projects/ai/AIPIHKAL/skills/hass-cli -- "$@"
+**** Control Home Assistant
+
+ha: direct CLI to Casona Ranona's GladOS Assist pipeline via ha-assist.
+
+Hits packages/local_intents.yaml in ~120ms (zero LLM) and falls through
+to Voice Assistant LLM in a single LLM turn for everything else.
+
+    #+begin_src bash :tangle ~/bin/ha :shebang #!/usr/bin/env bash
+      set -euo pipefail
+
+      HA_ASSIST="${HA_ASSIST_BIN:-$HOME/projects/ai/AIPIHKAL/skills/hass-cli/scripts/ha-assist}"
+
+      usage() {
+          cat <<'EOF'
+      Usage: ha [OPTIONS] PHRASE...
+
+      Send a request directly to Home Assistant's GladOS Assist pipeline.
+      Local intents (lights, garage, dryer, car, Powerwall, ice/yogurt, outdoor temp,
+      time, vacuums, cancel) answer in ~120ms with no LLM; everything else runs
+      through GladOS's conversation agent in one hop.
+
+      Options:
+        --pipeline ID          Override the preferred Assist pipeline
+        --conversation-id ID   Continue an existing Assist conversation
+        --json                 Print raw ha-assist JSON output
+        -h, --help             Show this help
+      EOF
+      }
+
+      pipeline=""
+      conv_id=""
+      raw_json=false
+
+      while (($#)); do
+          case "$1" in
+              --pipeline)
+                  pipeline=${2:?"--pipeline requires a value"}
+                  shift 2
+                  ;;
+              --conversation-id)
+                  conv_id=${2:?"--conversation-id requires a value"}
+                  shift 2
+                  ;;
+              --json)
+                  raw_json=true
+                  shift
+                  ;;
+              -h|--help)
+                  usage
+                  exit 0
+                  ;;
+              --)
+                  shift
+                  break
+                  ;;
+              -*)
+                  printf 'ha: unknown option: %s\n' "$1" >&2
+                  usage >&2
+                  exit 2
+                  ;;
+              ,*)
+                  break
+                  ;;
+          esac
+      done
+
+      if [[ ! -x "$HA_ASSIST" ]]; then
+          printf 'ha: ha-assist wrapper not found or not executable: %s\n' "$HA_ASSIST" >&2
+          exit 3
+      fi
+
+      phrase="$*"
+      if [[ -z "${phrase//[[:space:]]/}" ]]; then
+          if [[ -t 0 ]]; then
+              read -r -p "GladOS> " phrase || exit 0
+          else
+              phrase=$(cat)
+          fi
+      fi
+      [[ -n "${phrase//[[:space:]]/}" ]] || { usage >&2; exit 2; }
+
+      run_turn() {
+          local text=$1
+          local args=()
+          [[ -n "$pipeline" ]] && args+=(--pipeline "$pipeline")
+          [[ -n "$conv_id" ]] && args+=(--conversation-id "$conv_id")
+          args+=("$text")
+
+          local out rc=0
+          out=$("$HA_ASSIST" "${args[@]}") || rc=$?
+
+          if "$raw_json"; then
+              printf '%s\n' "$out"
+              return "$rc"
+          fi
+
+          if ! jq -e . >/dev/null 2>&1 <<<"$out"; then
+              printf '%s\n' "$out" >&2
+              return "${rc:-3}"
+          fi
+
+          local status speech next_cid err_msg
+          status=$(jq -r '.status // "error"' <<<"$out")
+          speech=$(jq -r '.speech // empty' <<<"$out")
+          next_cid=$(jq -r '.conversation_id // empty' <<<"$out")
+          err_msg=$(jq -r '.error // .message // empty' <<<"$out")
+          [[ -n "$next_cid" ]] && conv_id="$next_cid"
+
+          case "$status" in
+              ok)
+                  [[ -n "$speech" ]] && printf '%s\n' "$speech"
+                  return 0
+                  ;;
+              clarification_needed)
+                  [[ -n "$speech" ]] && printf '%s\n' "$speech"
+                  if [[ -t 0 && -n "$conv_id" ]]; then
+                      local reply=""
+                      if read -r -p "Reply (blank to stop): " reply && [[ -n "${reply//[[:space:]]/}" ]]; then
+                          run_turn "$reply"
+                          return $?
+                      fi
+                      return 0
+                  fi
+                  return 2
+                  ;;
+              ,*)
+                  if [[ -n "$speech" ]]; then
+                      printf '%s\n' "$speech" >&2
+                  elif [[ -n "$err_msg" ]]; then
+                      printf 'ha: %s\n' "$err_msg" >&2
+                  else
+                      printf 'ha: request failed (status=%s)\n' "$status" >&2
+                  fi
+                  return "${rc:-3}"
+                  ;;
+          esac
+      }
+
+      run_turn "$phrase"
     #+end_src
+
 *** Emacs commands
     #+begin_src emacs-lisp
       (defun gjg/skill-run (label script request)
