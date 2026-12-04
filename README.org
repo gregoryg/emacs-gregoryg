@@ -1994,6 +1994,16 @@
 ** Magit
 *** Behavior
     #+begin_src emacs-lisp
+      (defun gjg/magit-repolist-column-ident+ (spec)
+        "Insert the identification of the repository.
+      Usually this is just its basename.
+      Add tooltip for branch and remote information."
+        (let* ((ident (cadr (assq :id spec)))
+               (cbranchcnt (length (magit-repolist-column-branches spec))))
+          (propertize ident 'help-echo (concat "Name: " ident
+                                               "\nRemotes: " (string-join (magit-list-remotes) ",")
+                                               "\nBranches: " (magit-repolist-column-branches spec)))))
+
       ;; (use-package magit-todos)
       (use-package magit
         :load-path "~/projects/emacs/magit/lisp"
@@ -2028,7 +2038,7 @@
            ("/ssh:perihelion:projects/HomeAssistant/stats-chronicler/" . 0)
            ("/ssh:perihelion:projects/selfhost-resources/solve-homelab-woes-w-k8s/" . 0)))
         (magit-repolist-columns
-         '(("Name"    25 magit-repolist-column-ident ())
+         '(("Name"    25 gjg/magit-repolist-column-ident+ ())
            ("Branch"  12 magit-repolist-column-branch ())
            ("Flags"    5 magit-repolist-column-flags ())
            ("St"       2 magit-repolist-column-stashes ((:right-align t) (:sort <)))
