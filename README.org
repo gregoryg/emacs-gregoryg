@@ -214,7 +214,8 @@
       '(ispell-program-name "aspell")
       '(minibuffer-message-clear-timeout 2)
       '(visual-line-fringe-indicators '(nil right-curly-arrow))
-      )
+      ;; apply .dir-locals.el to remote files too, e.g. over TRAMP
+      '(enable-remote-dir-locals t))
 
      ;; clear last message in minibuffer after a timeout
      ;; in emacs 31-ish the variable minibuffer-message-clear-timeout is not working
