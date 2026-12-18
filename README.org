@@ -2036,7 +2036,9 @@
            ("/ssh:perihelion:projects/emacs/magit" . 0)
            ("/ssh:perihelion:projects/HomeAssistant/my-homeassistant-config/" . 0)
            ("/ssh:perihelion:projects/HomeAssistant/stats-chronicler/" . 0)
-           ("/ssh:perihelion:projects/selfhost-resources/solve-homelab-woes-w-k8s/" . 0)))
+           ("/ssh:perihelion:projects/selfhost-resources/solve-homelab-woes-w-k8s/" . 0)
+           ("/ssh:perihelion:projects/emacs/gregoryg-packages/" . 1)
+           ))
         (magit-repolist-columns
          '(("Name"    25 gjg/magit-repolist-column-ident+ ())
            ("Branch"  12 magit-repolist-column-branch ())
