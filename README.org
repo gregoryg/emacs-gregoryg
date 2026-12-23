@@ -232,7 +232,7 @@
 * Start emacs server
   #+begin_src emacs-lisp
     (require 'server)
-    (unless (server-running-p)
+    (unless (or (daemonp) (server-running-p))
       (server-start))
   #+end_src
 * Greg's customizations
@@ -295,9 +295,8 @@
    Big fan of Inconsolata, Source Code Pro, and Hack.  Inability to decide on one is
    encoded herein.
 
-   Make it a callable function so I can set new frames.  For now, do not tie it into a
-   frame hook - not certain I would want it for every frame.  This would make use of the
-   hook variable =after-make-frame-functions=
+   Daemon startup has no graphical frame yet.  Apply the font to each new
+   top-level frame, leaving child frames such as completion popups alone.
 
    Emacs 29 obviates my need for the inc/dec functions in =fontize.el= The key bindings
    for the new-in-Emacs-29 frame font resize functions are
@@ -305,19 +304,17 @@
 
 
    #+begin_src emacs-lisp
-     (defun gjg/set-frame-font ()
-       "Set frame font based on window system"
+     (defun gjg/set-frame-font (&optional frame)
+       "Set the font of FRAME or the selected frame for its display type."
        (interactive)
-       (cond ((or (eq window-system 'mac) (eq window-system 'ns))
-              (set-frame-font "Source Code Pro-17"))
-             ((eq window-system 'w32)
-              (set-face-font 'default '"-outline-Source Code Pro-normal-normal-normal-mono-17-*-*-*-c-*-iso8859-1"))
-             ((eq window-system 'x)
-              (set-frame-font "Hack-16")
-              ;; (set-frame-font "Inconsolata-16")
-              )))
+       (unless (frame-parent frame)
+         (with-selected-frame (or frame (selected-frame))
+           (pcase window-system
+             ((or 'mac 'ns) (set-frame-font "Source Code Pro-17" t))
+             ('w32 (set-face-font 'default "-outline-Source Code Pro-normal-normal-normal-mono-17-*-*-*-c-*-iso8859-1"))
+             ((or 'x 'pgtk) (set-frame-font "Hack-16" t))))))
+     (add-hook 'after-make-frame-functions #'gjg/set-frame-font)
      (gjg/set-frame-font)
-     ;; (add-hook 'after-make-frame-functions 'gjg/set-frame-font)
      (cond
       ((< emacs-major-version 29) ; from "fontize" package in ~/emacs/
        (autoload 'inc-font-size "fontize" "Adjust buffer relative font size" t)
@@ -358,10 +355,11 @@
 #+end_src
 
 ** Custom Functions in a separate file
-  TODO: pull these functions in to this Org Mode doc
+  Tangle [[file:gjg-functions.org][gjg-functions.org]] before this file.  Load its generated library by
+  absolute path so a legacy copy in =~/emacs/= cannot take precedence.
   #+begin_src emacs-lisp
     (add-to-list 'load-path "~/emacs")
-    (load "gjg-functions")
+    (load-file (expand-file-name "~/.emacs.d/gjg-functions.el"))
     (require 'gjg-functions)
   #+end_src
 ** Key (and mouse) bindings
@@ -4233,8 +4231,17 @@
                podcast language-learning spanish)))
     #+end_src
 * Final steps
+  :PROPERTIES:
+  :CUSTOM_ID: initial-shell
+  :END:
+  Start =sh1= after command-line actions, including =-f ewm-start-module=.
+  This lets the shell inherit =WAYLAND_DISPLAY= on EWM and also works in
+  ordinary Emacs sessions.  Leave a running shell alone on reload.
 #+begin_src emacs-lisp
-  (shell (get-buffer-create "sh1"))
-  (gjg/set-frame-font)
+  (defun gjg/start-initial-shell ()
+    "Create the initial shell once the session environment is available."
+    (unless (get-buffer-process "sh1")
+      (shell "sh1")))
+  (add-hook 'emacs-startup-hook #'gjg/start-initial-shell)
 
 #+end_src
