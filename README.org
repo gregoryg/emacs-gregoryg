@@ -1066,6 +1066,113 @@
    #+begin_src emacs-lisp
      (window-divider-mode 1)
    #+end_src
+* EWM (VERY experimental)
+  #+begin_src emacs-lisp
+    (use-package ewm
+      :load-path "~/projects/emacs/ewm/lisp/"
+      ;; (ewm-output-config '(("DP-1" :width 2560 :height 1440)))
+      :config
+      ;; launch rofi async with random fave/theme
+      (defun gjg/ewm-launch-rofi ()
+        "Start the themed rofi application menu without waiting for it."
+        (interactive)
+        (let* ((default-directory (expand-file-name "~/"))
+               (themes [("type-6" "style-5")
+                        ("type-6" "style-6")
+                        ("type-6" "style-7")
+                        ("type-7" "style-6")])
+               (args (aref themes (random (length themes)))))
+          (make-process
+           :name "ewm-rofi"
+           :noquery t
+           :connection-type 'pipe
+           :command (cons (expand-file-name "~/bin/launch-rofi.sh") args))))
+      ;; application launchers
+      (keymap-set ewm-mode-map "s-SPC"
+                  (ewm-key #'ewm-launch-app :fullscreen))
+      (keymap-set ewm-mode-map "M-SPC"
+                  (ewm-key #'gjg/ewm-launch-rofi :fullscreen))
+      ;; buffer selection
+      (keymap-set ewm-mode-map "s-d" #'consult-buffer)
+
+      (dolist (key '("s-0" "s-1" "s-2" "s-3" "s-q"))
+        (keymap-set ewm-mode-map key
+                    (ewm-key :intercept :fullscreen))))
+    ;; :bind (:map ewm-mode-map
+    ;;             ("s-d" . consult-buffer)))
+
+    (setopt ewm-input-config
+            '((touchpad :natural-scroll t :tap t :dwt t)
+              (mouse :accel-profile "flat") ; flat or adaptive
+              (keyboard  :repeat-delay 400 ; default is 200
+                         :repeat-rate 50   ; default is 25
+                         :xkb-layouts "us"
+                         :xkb-options "ctrl:nocaps"
+                         )))
+
+    ;; ------------------------------------------------------------
+    ;; browser-gt integration with EWM
+    ;; ------------------------------------------------------------
+
+    (defun gjg/ewm-chrome-buffer (id)
+      "Find the unique EWM buffer for the Chrome window containing tab ID."
+      (let* ((tabs (browser-gt-browser-tabs "chrome"))
+             (target (seq-find (lambda (tab)
+                                 (equal id (plist-get tab :id)))
+                               tabs))
+             (win (plist-get target :windowId))
+             (active (seq-find (lambda (tab)
+                                 (and (equal win (plist-get tab :windowId))
+                                      (eq t (plist-get tab :active))))
+                               tabs))
+             (title (plist-get active :title)))
+        (when (and win (stringp title) (> (length title) 0))
+          (let ((matches
+                 (seq-filter
+                  (lambda (buf)
+                    (with-current-buffer buf
+                      (and (derived-mode-p 'ewm-surface-mode)
+                           (equal ewm-surface-app "google-chrome")
+                           (equal ewm-surface-title
+                                  (concat title " - Google Chrome")))))
+                  (buffer-list))))
+            (when (= (length matches) 1)
+              (car matches))))))
+
+    (defun gjg/ewm-chrome-focus (orig name &optional payload client)
+      "Show the matching EWM buffer after a successful Chrome focus request."
+      (if (not (and (bound-and-true-p ewm-mode)
+                    (equal name "FOCUS_TAB")
+                    (equal client "chrome")
+                    (eq t (plist-get payload :focusWindow))))
+          (funcall orig name payload client)
+        (let* ((id (plist-get payload :id))
+               ;; Identify the window before Chrome changes its title.
+               (buf (ignore-errors (gjg/ewm-chrome-buffer id)))
+               (reply (funcall orig name payload client)))
+          (if (equal (plist-get reply :status) "ok")
+              (progn
+                (unless (buffer-live-p buf)
+                  (setq buf (ignore-errors (gjg/ewm-chrome-buffer id))))
+                (if (not (buffer-live-p buf))
+                    (message "No unique Chrome window matched this tab")
+                  (let ((window (get-buffer-window buf t)))
+                    (if window
+                        (progn
+                          (select-frame-set-input-focus (window-frame window))
+                          (select-window window))
+                      (pop-to-buffer-same-window buf)))))
+            (message "Chrome did not confirm the tab switch"))
+          reply)))
+
+    (with-eval-after-load 'ewm
+      (keymap-set ewm-mode-map "s--"
+                  (ewm-key #'browser-gt-tab-jump :fullscreen))
+
+      (with-eval-after-load 'browser-gt
+        (unless (advice-member-p #'gjg/ewm-chrome-focus 'browser-gt-request)
+          (advice-add 'browser-gt-request :around #'gjg/ewm-chrome-focus))))
+  #+end_src
 * EXWM
   Emacs as tiling window manager for X11
 ** Determine whether to launch
