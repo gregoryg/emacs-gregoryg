@@ -12,7 +12,7 @@
 #+EXCLUDE_TAGS: noexport
 #+CREATOR: Emacs 26.2 (Org mode 9.1.9)
 #+setupfile: ~/projects/emacs/org-themes/src/readtheorg_inline/readtheorg_inline.theme
-#+property: header-args:emacs-lisp :tangle ~/emacs-gregoryg/emacs/gjg-functions.el :comments org :results none
+#+property: header-args:emacs-lisp :tangle ~/.emacs.d/gjg-functions.el :comments org :results none
 #+property: header-args:bash :shebang #!/usr/bin/env bash :results none
 #+startup: content
 
