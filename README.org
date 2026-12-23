@@ -2004,6 +2004,18 @@
                                                "\nRemotes: " (string-join (magit-list-remotes) ",")
                                                "\nBranches: " (magit-repolist-column-branches spec)))))
 
+      (defun gjg/magit-repolist-column-flags (spec)
+        "Insert all flags as specified by `magit-repolist-column-flag-alist'.
+      This is an alternative to function `magit-repolist-column-flag',
+      which only lists the first one found.
+      Add informative tooltips for each flag.
+      "
+      ;;
+        (mapconcat (pcase-lambda (`(,fun . ,flag))
+                     (if (funcall fun) flag " "))
+                   magit-repolist-column-flag-alist
+                   ""))
+
       ;; (use-package magit-todos)
       (use-package magit
         :load-path "~/projects/emacs/magit/lisp"
@@ -2048,7 +2060,7 @@
            ("B>U"      3 magit-repolist-column-unpushed-to-upstream ((:right-align t) (:sort <)))
            ("Path"    99 magit-repolist-column-path ())))
         (magit-repolist-column-flag-alist
-         '((magit-untracked-files . "⁇")
+         '((magit-untracked-files . "⁇")  ;; or 🚯
            (magit-unstaged-files . "🙋")
            (magit-staged-files . "🎭")
            (gjg/magit-repolist-unpulled-p . "↓"))))
