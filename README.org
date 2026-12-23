@@ -657,41 +657,46 @@
      (defalias 'set-opacity 'set-transparency )
 
    #+end_src
-** Packages for window and buffer nav
+** Window navigation
+   :PROPERTIES:
+   :CUSTOM_ID: window-navigation
+   :END:
+   =C-x o= and =s-o= toggle buffers in a single window and switch directly
+   between two windows.  With more windows, type the number shown in the
+   Doom modeline.  Press RET only when there are ten or more windows.
+   Numbers follow Emacs window order from the top left of the current frame.
+
    #+begin_src emacs-lisp
-     (use-package ace-window
-       :config
-       (custom-set-faces
-        '(aw-leading-char-face
-          ((t (:foreground "deep sky blue" :height 5.0)))
-          ))
-       :bind
-        (("C-x o" . ace-window)))
-     (use-package winum
-       :custom
-       (winum-scope                       'frame-local)
-       (winum-auto-assign-0-to-minibuffer nil)
-       (winum-auto-setup-mode-line        t))
-     (winum-mode)
-     (set-face-attribute 'winum-face nil :weight 'bold)
-     (defun gjg/other-window-with-winum ()
-       "if 2 windows, jump to other-window.  Elsecase use winum"
+     (require 'seq)
+
+     (defun gjg/frame-windows ()
+       "List this frame's windows in stable order, excluding the minibuffer."
+       (window-list nil 'nomini (frame-first-window)))
+
+     (defun gjg/window-number-label ()
+       "Return the selected window's modeline label when a choice is needed."
+       (let ((windows (gjg/frame-windows)))
+         (when (cddr windows)
+           (when-let* ((index (seq-position windows (selected-window))))
+             (format " %d " (1+ index))))))
+
+     (defun gjg/other-window ()
+       "Toggle buffers, switch windows or select a numbered window."
        (interactive)
-       (cond ((= 1 winum--window-count)
-              (gjg/switch-to-other-buffer))
-             ((= 2 winum--window-count)
-              (other-window 1))
-             ((> 10 winum--window-count)
-              ;; jump immediately to window
-              ;; (let ((jwin (read-number (format "Jump to window num[1-%d]: " winum--window-count))))
-              (let ((jwin (string-to-number (char-to-string (read-char (format "Jump to window num[1-%d]: " winum--window-count))))))
-                (message "Jumping to %d" jwin)
-                (winum-select-window-by-number jwin)))
-             (t
-              (let ((jwin (read-number (format "Jump to window num[1-%d]: " winum--window-count))))
-                (message "Jumping to %d" jwin)
-                (winum-select-window-by-number jwin)))
-              ))
+       (let* ((windows (gjg/frame-windows))
+              (count (length windows)))
+         (cond
+          ((= count 1) (gjg/switch-to-other-buffer))
+          ((= count 2) (other-window 1))
+          (t
+           (let* ((prompt (format "Window (1-%d): " count))
+                  (number (if (< count 10)
+                              (- (read-char-choice
+                                  prompt (number-sequence ?1 (+ ?0 count))) ?0)
+                            (read-number prompt))))
+             (unless (and (integerp number) (<= 1 number count))
+               (user-error "Choose a window from 1 to %d" count))
+             (select-window (nth (1- number) windows)))))))
    #+end_src
 ** GJG Window splitting
    Somewhere in the a pre-release 31.0.50 Emacs build, `other-window' stopped working in regular
@@ -794,9 +799,9 @@
    #+begin_src emacs-lisp
      (bind-key "C-x 2" 'gjg/split-window-below)
      (bind-key "C-x 3" 'gjg/split-window-right)
-     (bind-key "C-x o" 'gjg/other-window-with-winum)
+     (bind-key "C-x o" 'gjg/other-window)
      ;; (bind-key "s-a" 'gjg/open-work-agenda)
-     (bind-key "s-o" 'gjg/other-window-with-winum)
+     (bind-key "s-o" 'gjg/other-window)
      (bind-key "s-b" 'gjg/switch-to-other-buffer)
      (bind-key "s-<up>" 'windmove-up)
      (bind-key "s-<down>" 'windmove-down)
@@ -828,7 +833,6 @@
      (bind-key "M-SPC" 'gjg/launch-rofi)
      (bind-key "s-SPC" 'xdg-launcher-run-app)
      (bind-key "s-\\" 'switch-to-buffer)
-     ;; (Set-face-attribute 'winum-face nil :foreground "deep sky blue")
      (define-key ctl-x-4-map "t" 'toggle-window-split)
    #+end_src
 ** Winner-mode and Windmove
@@ -1094,6 +1098,7 @@
                   (ewm-key #'gjg/ewm-launch-rofi :fullscreen))
       ;; buffer selection
       (keymap-set ewm-mode-map "s-d" #'consult-buffer)
+      (keymap-set ewm-mode-map "s-o" (ewm-key #'gjg/other-window :fullscreen))
 
       (dolist (key '("s-0" "s-1" "s-2" "s-3" "s-q"))
         (keymap-set ewm-mode-map key
@@ -1222,9 +1227,11 @@
       (doom-modeline-buffer-file-name-style 'truncate-with-project)
       (doom-modeline-major-mode-icon nil)
       :config
+      (doom-modeline-def-segment gjg-window-number
+        (gjg/window-number-label))
       ; remove selection-info segment from default
       (doom-modeline-def-modeline 'main
-        '(bar workspace-name window-number modals matches follow buffer-info remote-host buffer-position project-name word-count parrot )
+        '(bar workspace-name gjg-window-number modals matches follow buffer-info remote-host buffer-position project-name word-count parrot )
         '(objed-state misc-info persp-name battery grip irc mu4e gnus github debug repl lsp minor-modes input-method indent-info buffer-encoding major-mode process vcs check time))
       (doom-modeline-mode 1)
       ;; (doom-modeline-add-variable-watcher

@@ -407,7 +407,7 @@ With prefix ARG, silently save all file-visiting buffers."
                 ([?\s-7] . (lambda (command)
                              (interactive (list (read-shell-command "$ ")))
                              (start-process-shell-command command nil command)))
-                ([?\s-o] .  gjg/other-window-with-winum)
+                ([?\s-o] .  gjg/other-window)
                 ([s-left] . windmove-left)
                 ([s-right] . windmove-right)
                 ([s-up] . windmove-up)
