@@ -378,6 +378,281 @@ A sort-of package with customization framework.  The famed =gjg= package.
                (gjg/add-org-header-ids)
                (f-write (gjg/generate-rdf-from-org) 'utf-8 (concat targetdir "/" (file-name-sans-extension (file-name-nondirectory file)) ".ttl")))))))
    #+end_src
+* Switch to an application or launch it
+  :PROPERTIES:
+  :CUSTOM_ID: app-switch
+  :END:
+  Native clients have stable EWM application IDs even when their titles change.
+  Spotify's Flatpak launcher ID differs from its app ID.  For Chrome, open a
+  missing tab in the background so the focus advice in README.org can still
+  identify the window by its previous title.  A failed lookup must not open
+  another tab.  Music selection never launches an app.
+
+  #+begin_src emacs-lisp
+    (require 'seq)
+    (require 'subr-x)
+    (require 'json)
+
+    (declare-function browser-gt-connected-clients "browser-gt" ())
+    (declare-function browser-gt-request "browser-gt" (name &optional payload client))
+    (declare-function ewm-key "ewm-input" (&rest args))
+    (defvar ewm-mode-map)
+
+    (defun gjg/app-buffer (app)
+      "Find the most recently used EWM surface with exact application ID APP."
+      (seq-find (lambda (buf)
+                  (and (local-variable-p 'ewm-surface-app buf)
+                       (equal app (buffer-local-value 'ewm-surface-app buf))))
+                (buffer-list)))
+
+    (defun gjg/show-buffer (buffer)
+      "Focus BUFFER where already visible, otherwise show it here."
+      (if-let* ((window (get-buffer-window buffer t)))
+          (progn
+            (select-frame-set-input-focus (window-frame window))
+            (select-window window))
+        (pop-to-buffer-same-window buffer)))
+
+    (defun gjg/switch-to-buffer-or-launch (search &optional application app-id)
+      "Find SEARCH in buffer names or launch desktop entry APPLICATION.
+    SEARCH is a literal string or a list of alternatives.  With APP-ID,
+    match that EWM application instead, independently of its changing title."
+      (let* ((terms (if (listp search) search (list search)))
+             (buf (if app-id (gjg/app-buffer app-id)
+                    (seq-find
+                     (lambda (b)
+                       (seq-some (lambda (s)
+                                   (and (stringp s) (not (string-blank-p s))
+                                        (string-search s (buffer-name b))))
+                                 terms))
+                     (buffer-list)))))
+        (cond (buf (gjg/show-buffer buf))
+              (application
+               (let ((default-directory (expand-file-name "~/")))
+                 (unless (equal 0 (call-process "gtk-launch" nil nil nil application))
+                   (user-error "Could not launch desktop entry %s" application))))
+              (t (user-error "No matching buffer")))))
+
+    (defun gjg/select-or-launch-spotify ()
+      "Select Spotify by its app ID or launch the installed Flatpak."
+      (interactive)
+      (gjg/switch-to-buffer-or-launch "Spotify" "com.spotify.Client" "spotify"))
+
+    (defun gjg/chrome-tabs ()
+      "Return normal Chrome tabs, failing closed if enumeration failed."
+      (let ((tabs (browser-gt-request "GET_ALL_TABS" nil "chrome")))
+        (unless (and (consp tabs) (seq-every-p (lambda (tab)
+                                                 (and (listp tab) (numberp (plist-get tab :id))))
+                                               tabs))
+          (user-error "Could not enumerate Chrome tabs"))
+        (seq-remove (lambda (tab) (eq t (plist-get tab :incognito))) tabs)))
+
+    (defun gjg/focus-chrome-tab (tab)
+      "Use the existing browser-gt EWM focus integration to select TAB."
+      (unless (numberp (plist-get tab :id)) (user-error "No Chrome tab to focus"))
+      (browser-gt-request "FOCUS_TAB" (list :id (plist-get tab :id) :focusWindow t) "chrome"))
+
+    (defun gjg/switch-to-site (url &rest alternatives)
+      "Reuse a Chrome tab under URL or ALTERNATIVES, or open URL."
+      (if (and (fboundp 'browser-gt-connected-clients)
+               (member "chrome" (browser-gt-connected-clients)))
+          (let* ((roots (cons url alternatives))
+                 (match (seq-find
+                         (lambda (tab)
+                           (seq-some (lambda (root)
+                                       (string-prefix-p root (or (plist-get tab :url) "")))
+                                     roots))
+                         (gjg/chrome-tabs))))
+            ;; Keep the old title until our focus advice has located the surface.
+            (gjg/focus-chrome-tab
+             (or match (browser-gt-request "OPEN_TAB" (list :url url :active json-false)
+                                           "chrome"))))
+        (let ((default-directory (expand-file-name "~/")))
+          (start-process "gjg-chrome" nil "google-chrome-stable" url))))
+
+    (defun gjg/select-or-launch-google-chat ()
+      "Switch to Google Chat or open it."
+      (interactive)
+      (gjg/switch-to-site "https://mail.google.com/chat/u/0/" "https://chat.google.com/"))
+
+    (defun gjg/select-or-launch-gitea ()
+      "Switch to Gitea or open it."
+      (interactive)
+      (gjg/switch-to-site "https://gitea.magichome/"))
+
+    (defun gjg/select-or-launch-home-assistant ()
+      "Switch to Home Assistant or open it."
+      (interactive)
+      (apply #'gjg/switch-to-site "https://homeassistant.magichome/"
+             (when-let* ((domain (bound-and-true-p gjg/tailscale-tailnet-domain))
+                         ((not (string-blank-p domain))))
+               (list (concat "https://homeassistant." domain "/")))))
+
+    (defun gjg/music-source ()
+      "Return (PLAYER . TITLE) for a playing source, preferring Spotify on ties."
+      (let ((default-directory (expand-file-name "~/")))
+        (with-temp-buffer
+          (unless (executable-find "playerctl") (user-error "Install playerctl first"))
+          (unless (equal 0 (call-process "playerctl" nil t nil "-a" "-f"
+                                         "{{status}}:{{playerName}}:{{title}}" "metadata"))
+            (user-error "No player metadata available"))
+          (let (playing paused)
+            (goto-char (point-min))
+            (while (re-search-forward "^\\(Playing\\|Paused\\):\\([^:]+\\):\\(.*\\)$" nil t)
+              (let ((entry (cons (match-string 2) (string-trim (match-string 3)))))
+                (if (equal (match-string 1) "Playing")
+                    (push entry playing)
+                  (push entry paused))))
+            (let ((sources (nreverse (or playing paused))))
+              (or (assoc "spotify" sources) (car sources)
+                  (user-error "No playing or paused player")))))))
+
+    (defun gjg/select-music-window ()
+      "Show the playing application or Chrome tab without launching anything."
+      (interactive)
+      (pcase-let* ((`(,app . ,title) (gjg/music-source))
+                   (buf (gjg/app-buffer app)))
+        (cond
+         ((and buf (not (member app '("chromium" "google-chrome"))))
+          (gjg/show-buffer buf))
+         ((string-blank-p title) (user-error "Player has no matching window or title"))
+         ((and (member app '("chromium" "google-chrome" "plasma-browser-integration"))
+               (fboundp 'browser-gt-connected-clients)
+               (member "chrome" (browser-gt-connected-clients)))
+          (let* ((tabs (gjg/chrome-tabs))
+                 (audible (seq-filter (lambda (tab) (eq t (plist-get tab :audible))) tabs))
+                 (matches (seq-filter
+                           (lambda (tab) (string-search title (or (plist-get tab :title) "")))
+                           (or audible tabs))))
+            (cond ((length= audible 1) (gjg/focus-chrome-tab (car audible)))
+                  ((length= matches 1) (gjg/focus-chrome-tab (car matches)))
+                  (t (user-error "No unique media tab.  Try s--")))))
+         (t (gjg/switch-to-buffer-or-launch title)))))
+  #+end_src
+* Floating Waybar panel
+  :PROPERTIES:
+  :CUSTOM_ID: waybar
+  :END:
+  One timer samples EWM's logical pointer coordinates.  The center 300 pixels
+  of the bottom edge require a 400 ms pause.  The gap below the panel counts
+  as part of it so crossing the gap keeps the panel visible.  Leave for 700 ms
+  to dismiss it.  Only signal the process started here.
+
+  #+begin_src emacs-lisp
+    (declare-function ewm-get-pointer-location "ewm-core" ())
+    (declare-function ewm-output-active-frame "ewm-frame" (output))
+
+    (defcustom gjg-waybar-directory
+      (expand-file-name "waybar/" (or (getenv "XDG_CONFIG_HOME") "~/.config/"))
+      "Directory containing the laptop panel's config.json and style.css."
+      :group 'gjg :type 'directory)
+    (defvar gjg-waybar--process nil)
+    (defvar gjg-waybar--timer nil)
+    (defvar gjg-waybar--edge t)
+    (defvar gjg-waybar--since nil)
+    (defvar gjg-waybar--deadline nil "Hide time, or nil while hidden.")
+    (defvar gjg-waybar--hover nil)
+    (defvar gjg-waybar--config nil)
+
+    (defun gjg-waybar--zone (pointer geometry)
+      "Classify POINTER relative to the bottom center of GEOMETRY."
+      (pcase-let* ((`(,x ,y ,width ,height) geometry)
+                   (dx (abs (- (car pointer) x (/ width 2))))
+                   (dy (- (+ y height) (cdr pointer))))
+        (cond ((and (< dx 150) (< 0 dy 3)) 'edge)
+              ((and (< dx (/ (alist-get 'width gjg-waybar--config) 2))
+                    (< 0 dy (+ (alist-get 'height gjg-waybar--config)
+                               (alist-get 'margin-bottom gjg-waybar--config) 1)))
+               'panel))))
+
+    (defun gjg-waybar--show (now)
+      "Reveal the resident panel for five seconds from NOW."
+      (unless gjg-waybar--deadline
+        (signal-process gjg-waybar--process 'SIGUSR1))
+      (setq gjg-waybar--deadline (+ now 5) gjg-waybar--since nil))
+
+    (defun gjg-waybar--update (zone now)
+      "Advance the panel state for pointer ZONE at time NOW."
+      (cond
+       (gjg-waybar--deadline
+        (cond (zone (setq gjg-waybar--hover t))
+              (gjg-waybar--hover
+               (setq gjg-waybar--hover nil gjg-waybar--deadline (+ now 0.7)))
+              ((>= now gjg-waybar--deadline)
+               (signal-process gjg-waybar--process 'SIGUSR2)
+               (setq gjg-waybar--deadline nil))))
+       ((and gjg-waybar--edge (eq zone 'edge))
+        (unless gjg-waybar--since (setq gjg-waybar--since now))
+        (when (>= (- now gjg-waybar--since) 0.4)
+          (gjg-waybar--show now)
+          (setq gjg-waybar--hover t)))
+       (t (setq gjg-waybar--since nil))))
+
+    (defun gjg-waybar--tick ()
+      "Sample EWM while edge detection or a visibility timeout is active."
+      (when (and (process-live-p gjg-waybar--process)
+                 (bound-and-true-p ewm-mode)
+                 (or gjg-waybar--edge gjg-waybar--deadline))
+        (gjg-waybar--update
+         (when-let* ((frame (ewm-output-active-frame (alist-get 'output gjg-waybar--config)))
+                     (geometry (frame-monitor-attribute 'geometry frame))
+                     (pointer (ewm-get-pointer-location)))
+           (gjg-waybar--zone pointer geometry))
+         (float-time))))
+
+    (defun gjg-waybar-show ()
+      "Show the panel or renew its timeout."
+      (interactive)
+      (unless (process-live-p gjg-waybar--process) (user-error "Start Waybar first"))
+      (gjg-waybar--show (float-time)))
+
+    (defun gjg-waybar-toggle-edge ()
+      "Toggle mouse activation without affecting keyboard access."
+      (interactive)
+      (setq gjg-waybar--since nil gjg-waybar--edge (not gjg-waybar--edge))
+      (message "Waybar edge activation %s" (if gjg-waybar--edge "on" "off")))
+
+    (defun gjg-waybar-stop ()
+      "Stop the panel and release its EWM binding."
+      (interactive)
+      (when gjg-waybar--timer (cancel-timer gjg-waybar--timer))
+      (when (eq (keymap-lookup ewm-mode-map "s-,") #'gjg-waybar-show)
+        (keymap-unset ewm-mode-map "s-," t))
+      (let ((proc gjg-waybar--process))
+        (setq gjg-waybar--timer nil gjg-waybar--process nil gjg-waybar--since nil
+              gjg-waybar--hover nil gjg-waybar--deadline nil)
+        (when (process-live-p proc) (signal-process proc 'SIGTERM))))
+
+    (defun gjg-waybar-start ()
+      "Start the laptop Waybar overlay and bind Super-comma in EWM."
+      (interactive)
+      (unless (bound-and-true-p ewm-mode) (user-error "EWM is inactive"))
+      (unless (process-live-p gjg-waybar--process)
+        (unless (executable-find "waybar") (user-error "Waybar is not installed"))
+        (when (keymap-lookup ewm-mode-map "s-,") (user-error "EWM already binds s-,"))
+        (let ((default-directory gjg-waybar-directory))
+          (setq gjg-waybar--config
+                (with-temp-buffer
+                  (insert-file-contents "config.json")
+                  (json-parse-buffer :object-type 'alist)))
+          (unless (and (stringp (alist-get 'output gjg-waybar--config))
+                       (seq-every-p (lambda (key) (numberp (alist-get key gjg-waybar--config)))
+                                    '(width height margin-bottom))
+                       (file-readable-p "style.css"))
+            (user-error "Check Waybar output, geometry and style.css in %s" default-directory))
+          (setq gjg-waybar--process
+                (make-process
+                 :name "gjg-waybar" :buffer "*Waybar*" :noquery t
+                 :connection-type 'pipe
+                 :command '("waybar" "-c" "config.json" "-s" "style.css")
+                 :sentinel (lambda (proc event)
+                             (when (and (eq proc gjg-waybar--process)
+                                        (not (process-live-p proc)))
+                               (gjg-waybar-stop)
+                               (message "Waybar %sSee *Waybar*" event))))))
+        (keymap-set ewm-mode-map "s-," (ewm-key #'gjg-waybar-show :fullscreen))
+        (setq gjg-waybar--timer (run-at-time 1 0.1 #'gjg-waybar--tick))))
+  #+end_src
 * Polybar for use with Linux EXWM and desktop environments
   :PROPERTIES:
   :ID:       8c5730d0-92b7-42eb-b8ad-db2dae8e6a38

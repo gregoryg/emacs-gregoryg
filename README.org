@@ -1069,8 +1069,14 @@
      (window-divider-mode 1)
    #+end_src
 * EWM (VERY experimental)
+  Start from a TTY with =gort.sh= in the EWM compositor directory.  Its
+  =--fg-daemon= command loads this config before calling =ewm-start-module=.
+  The local checkout supplies EWM.  Keep the X11 setup in EXWM.org separate.
+
   #+begin_src emacs-lisp
     (use-package ewm
+      :if (or (featurep 'ewm) (getenv "EWM_MODULE_PATH") (locate-library "ewm-core"))
+      :ensure nil
       :load-path "~/projects/emacs/ewm/lisp/"
       ;; (ewm-output-config '(("DP-1" :width 2560 :height 1440)))
       :config
@@ -1098,20 +1104,17 @@
       (keymap-set ewm-mode-map "s-d" #'consult-buffer)
       (keymap-set ewm-mode-map "s-o" (ewm-key #'gjg/other-window :fullscreen))
 
-      (dolist (key '("s-0" "s-1" "s-2" "s-3" "s-q"))
+      (dolist (key '("s-0" "s-1" "s-2" "s-3" "s-b" "s-q" "s-\\"))
         (keymap-set ewm-mode-map key
-                    (ewm-key :intercept :fullscreen))))
-    ;; :bind (:map ewm-mode-map
-    ;;             ("s-d" . consult-buffer)))
+                    (ewm-key :intercept :fullscreen)))
 
-    (setopt ewm-input-config
-            '((touchpad :natural-scroll t :tap t :dwt t)
-              (mouse :accel-profile "flat") ; flat or adaptive
-              (keyboard  :repeat-delay 400 ; default is 200
-                         :repeat-rate 50   ; default is 25
-                         :xkb-layouts "us"
-                         :xkb-options "ctrl:nocaps"
-                         )))
+      (setopt ewm-input-config
+              '((touchpad :natural-scroll t :tap t :dwt t)
+                (mouse :accel-profile "flat") ; flat or adaptive
+                (keyboard :repeat-delay 400 ; default is 200
+                          :repeat-rate 50   ; default is 25
+                          :xkb-layouts "us"
+                          :xkb-options "ctrl:nocaps"))))
 
     ;; ------------------------------------------------------------
     ;; browser-gt integration with EWM
@@ -1159,12 +1162,7 @@
                   (setq buf (ignore-errors (gjg/ewm-chrome-buffer id))))
                 (if (not (buffer-live-p buf))
                     (message "No unique Chrome window matched this tab")
-                  (let ((window (get-buffer-window buf t)))
-                    (if window
-                        (progn
-                          (select-frame-set-input-focus (window-frame window))
-                          (select-window window))
-                      (pop-to-buffer-same-window buf)))))
+                  (gjg/show-buffer buf)))
             (message "Chrome did not confirm the tab switch"))
           reply)))
 
@@ -1175,6 +1173,102 @@
       (with-eval-after-load 'browser-gt
         (unless (advice-member-p #'gjg/ewm-chrome-focus 'browser-gt-request)
           (advice-add 'browser-gt-request :around #'gjg/ewm-chrome-focus))))
+  #+end_src
+** Desktop startup and application shortcuts
+   :PROPERTIES:
+   :CUSTOM_ID: ewm-desktop
+   :END:
+   =ewm-mode-hook= runs after the compositor has set up its Wayland socket.
+   Start the panel and wallpaper here.  Missing optional programs should
+   leave Emacs usable.
+
+   | Key  | Action                                                         |
+   |------+----------------------------------------------------------------|
+   | s-m  | Find the playing app or Chrome tab, preferring Spotify on ties  |
+   | s-y  | Select Spotify or launch com.spotify.Client                     |
+   | s-g  | Select Gitea or open it in Chrome                               |
+   | s-=  | Select Home Assistant or open it in Chrome                      |
+   | s-,  | Reveal Waybar for five seconds or renew its timeout             |
+
+   =s-c= still copies.  Use =M-x gjg/select-or-launch-google-chat= for Chat.
+   =M-x gjg-switch-mode= restores the previous application bindings.
+   The helpers in [[file:gjg-functions.org::#app-switch][gjg-functions.org]] use playerctl, gtk-launch and browser-gt.
+   Enable the Chrome extension for tab reuse.
+
+   Link =~/.config/waybar= to =~/projects/dotfiles/DOT-config/waybar=.
+   The panel uses =config.json= and =style.css= for the laptop display
+   (=eDP-1=).  Hover at bottom center to reveal it.  Use
+   =M-x gjg-waybar-toggle-edge= for keyboard-only activation.  After
+   changing geometry, run =gjg-waybar-stop= then =gjg-waybar-start=.
+   Wallpaper rotation uses the existing =~/.config/wpaperd/config.toml=.
+
+  #+begin_src emacs-lisp
+    (defvar ewm-mode-map)
+    (declare-function ewm-key "ewm-input" (&rest args))
+    (declare-function gjg-waybar-start "gjg-functions" ())
+
+    (defconst gjg-switch--bindings
+      '(("s-m" . gjg/select-music-window)
+        ("s-y" . gjg/select-or-launch-spotify)
+        ("s-g" . gjg/select-or-launch-gitea)
+        ("s-=" . gjg/select-or-launch-home-assistant)))
+
+    (defvar gjg-switch--saved nil)
+
+    (defun gjg-switch--raw-key (key)
+      "Read KEY including the EWM interception flags stripped by key lookup."
+      (let ((event (aref (kbd key) 0)) raw)
+        (map-keymap (lambda (ev binding) (when (eq ev event) (setq raw binding)))
+                    ewm-mode-map)
+        raw))
+
+    (define-minor-mode gjg-switch-mode
+      "Toggle the EWM application shortcuts for this session."
+      :global t
+      :group 'applications
+      (if gjg-switch-mode
+          (progn
+            (unless (bound-and-true-p ewm-mode)
+              (setq gjg-switch-mode nil)
+              (user-error "Start EWM first"))
+            (unless gjg-switch--saved
+              (dolist (binding gjg-switch--bindings)
+                (let ((key (car binding)))
+                  (push (cons key (gjg-switch--raw-key key))
+                        gjg-switch--saved)
+                  (keymap-set ewm-mode-map key (ewm-key (cdr binding) :fullscreen))))))
+        (dolist (saved gjg-switch--saved)
+          (when (eq (keymap-lookup ewm-mode-map (car saved))
+                    (cdr (assoc (car saved) gjg-switch--bindings)))
+            (if (cdr saved)
+                (keymap-set ewm-mode-map (car saved) (cdr saved))
+              (keymap-unset ewm-mode-map (car saved) t))))
+        (setq gjg-switch--saved nil)))
+
+    (defvar gjg/wpaperd-process nil)
+
+    (defun gjg/start-wpaperd ()
+      "Start wallpaper rotation unless a daemon already serves this session."
+      (unless (or (process-live-p gjg/wpaperd-process)
+                  (and (executable-find "wpaperctl")
+                       (equal 0 (call-process "wpaperctl" nil nil nil "status"))))
+        (setq gjg/wpaperd-process
+              (make-process :name "wpaperd" :command '("wpaperd")
+                            :buffer "*wpaperd*" :connection-type 'pipe :noquery t))))
+
+    (defun gjg/ewm-start-desktop ()
+      "Enable application shortcuts and optional clients once EWM is ready."
+      (when (bound-and-true-p ewm-mode)
+        (gjg-switch-mode 1)
+        (let ((default-directory (expand-file-name "~/")))
+          (when (executable-find "waybar")
+            (with-demoted-errors "Waybar startup failed: %S"
+              (gjg-waybar-start)))
+          (when (executable-find "wpaperd")
+            (with-demoted-errors "Wallpaper startup failed: %S"
+              (gjg/start-wpaperd))))))
+
+    (add-hook 'ewm-mode-hook #'gjg/ewm-start-desktop)
   #+end_src
 * EXWM
   Emacs as tiling window manager for X11
