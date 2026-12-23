@@ -1326,7 +1326,7 @@
    #+begin_src conf :tangle ~/.local/share/applications/home-assistant.desktop
      [Desktop Entry]
      Name=Home Assistant
-     Comment=Home Assistant of 2 Moonz
+     Comment=HomeAssistant of 2 Moonz
      Exec=x-www-browser --new-window https://homeassistant.magichome
      Icon= /home/gregj/.local/share/pixmaps/homeassistant.png
      Terminal=false
