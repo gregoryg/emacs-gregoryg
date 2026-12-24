@@ -1205,6 +1205,8 @@
    =M-x gjg-waybar-toggle-edge= for keyboard-only activation.  After
    changing geometry, run =gjg-waybar-stop= then =gjg-waybar-start=.
    Wallpaper rotation uses the existing =~/.config/wpaperd/config.toml=.
+   For Dunst and the optional battery timer, see
+   [[file:Desktop.org::#battery-notifications][Laptop battery level notifications]].
 
   #+begin_src emacs-lisp
     (defvar ewm-mode-map)
@@ -1265,6 +1267,14 @@
       (when (bound-and-true-p ewm-mode)
         (gjg-switch-mode 1)
         (let ((default-directory (expand-file-name "~/")))
+          (when (and (executable-find "systemctl") (executable-find "dunst"))
+            (with-demoted-errors "Notification startup failed: %S"
+              (let ((units (if (file-exists-p "~/.config/systemd/user/notify-battery-levels.timer")
+                               '("dunst.service" "notify-battery-levels.timer")
+                             '("dunst.service"))))
+                (unless (equal 0 (apply #'call-process "systemctl" nil nil nil
+                                        "--user" "--no-block" "start" units))
+                  (error "Check the systemd user journal")))))
           (when (executable-find "waybar")
             (with-demoted-errors "Waybar startup failed: %S"
               (gjg-waybar-start)))

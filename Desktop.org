@@ -54,56 +54,111 @@
          $1
    #+end_src
 ** Laptop battery level notifications
-   #+begin_src bash :tangle ~/bin/notify-battery-levels.sh
-     # Run this script as a cronjob every 5 minutes or so, to get notifications when
-     # battery percentage goes below 30% or above 80%.
-     # Cronjob line example:
-     # */5 * * * * /bin/bash /path/to/battery_health_notifications.sh
+   :PROPERTIES:
+   :CUSTOM_ID: battery-notifications
+   :END:
+   On Arch, install =dunst=, =libnotify= and =upower=.  EWM starts Dunst
+   and the user timer once the Wayland display is available.  Leave the
+   timer disabled at login.  A TTY login can precede the compositor.
 
-     # This line is to make notify-send always work, also when run in a crontab.
-     # https://askubuntu.com/questions/298608/notify-send-doesnt-work-from-crontab/346580#346580
-     export $(grep -z DBUS_SESSION_BUS_ADDRESS /proc/$(pgrep -u $LOGNAME emacs)/environ | tr '\0' '\n')
-     export DISPLAY=:0
+   Narrow to this subtree with =C-x n s= before running
+   =M-x org-babel-tangle=.  Widen again with =C-x n w=.
+   After changing the units, run =systemctl --user daemon-reload=.
+   To start them in an existing EWM session, run
+   =systemctl --user start dunst.service notify-battery-levels.timer=.
+   Remove any old cron entry for this script when migrating a machine.
 
-     ICON_LOW="/usr/share/icons/Papirus/48x48/status/battery-low.svg"
-     ICON_GOOD="/usr/share/icons/Papirus/48x48/status/battery-good.svg"
-     TARGET_MAX=80
-     TARGET_MIN=20
-     TARGET_STOP_NAGGING=85 # stop nagging on full battery after this threshold
-     BATTERY_PATH=$(upower -e | grep battery_BAT0)
-     LINE_POWER_PATH=$(upower -e | grep line_power_AC)
-     BATTERY_PERCENTAGE=${BATTERY_PERCENTAGE:-$(upower -i $BATTERY_PATH | grep 'percentage:' | awk '{ print $2 }' | sed 's/%//')}
-     CABLE_PLUGGED=${CABLE_PLUGGED:-$(upower -i $LINE_POWER_PATH | grep -A2 'line-power' | grep online | awk '{ print $2 }')}
+   Dunst reads drop-ins beside its base configuration.  On Arch, link
+   the packaged defaults once if there is no user configuration yet.
+   Keep any existing user file.  The drop-in uses the Debian desktop font.
 
-     if [[ $CABLE_PLUGGED == 'yes' ]]; then
-         if [ $BATTERY_PERCENTAGE -ge ${TARGET_MAX} ] && [ $BATTERY_PERCENTAGE -lt ${TARGET_STOP_NAGGING} ] ; then
-             /usr/bin/notify-send --urgency=normal --icon=${ICON_GOOD} "Battery optimization" "Battery reached ${TARGET_MAX}%, unplug the power cable to optimize battery life."
-         fi
-     else
-         if [[ $BATTERY_PERCENTAGE -lt ${TARGET_MIN} ]]; then
-             /usr/bin/notify-send --urgency=critical --icon=${ICON_LOW} "Battery optimization" "Battery is below ${TARGET_MIN}% (${BATTERY_PERCENTAGE}%), plug in the power cable to optimize battery life."
-         fi
+   #+begin_src bash :tangle no
+     if [[ ! -e ~/.config/dunst/dunstrc && ! -L ~/.config/dunst/dunstrc ]]; then
+         ln -s /etc/dunst/dunstrc ~/.config/dunst/dunstrc
      fi
    #+end_src
-*** Test battery high
-    #+begin_src bash
-      CABLE_PLUGGED=yes BATTERY_PERCENTAGE=81 ~/bin/notify-battery-levels.sh
-#+end_src
-*** Test battery low
-    #+begin_src bash
-      CABLE_PLUGGED=no BATTERY_PERCENTAGE=18 ~/bin/notify-battery-levels.sh
-#+end_src
-*** Scriptifically install user crontab
-    + Write the crontab
-    #+begin_src bash :results none
-      crontab -l | tee /tmp/mycrontab
-      echo '*/2 * * * * /home/gregj/bin/notify-battery-levels.sh' | tee -a /tmp/mycrontab
-      crontab /tmp/mycrontab
-    #+end_src
-    + Check out user crontab contents
-      #+begin_src sh :results verbatim
-        crontab -l
-      #+end_src
+
+   On first setup, start a fresh Dunst or tell the running instance which
+   files to read with =dunstctl reload ~/.config/dunst/dunstrc ~/.config/dunst/dunstrc.d/50-font.conf=.
+   Subsequent font edits need only =dunstctl reload=.
+
+   #+begin_src conf :tangle ~/.config/dunst/dunstrc.d/50-font.conf :mkdirp yes
+     [global]
+     font = Noto Serif 14
+   #+end_src
+
+   Warn once below 20% and again at 10% or less.  While plugged in, suggest
+   unplugging once between 80% and 84%.  Changing power source resets the
+   warnings.  For simulated readings, set both =BATTERY_PERCENTAGE= and
+   =CABLE_PLUGGED= (yes or no) and use a separate =XDG_RUNTIME_DIR=.
+
+   #+begin_src bash :tangle ~/bin/notify-battery-levels.sh :mkdirp yes :comments no
+     set -eu
+     export LC_ALL=C
+
+     # Use UPower's laptop display device, ignoring peripheral batteries.
+     if [[ -z ${BATTERY_PERCENTAGE:-} && -z ${CABLE_PLUGGED:-} ]]; then
+         upower_property() {
+             busctl --system get-property org.freedesktop.UPower "/org/freedesktop/UPower$1" "org.freedesktop.UPower$2" "$3"
+         }
+         reading=$(upower_property /devices/DisplayDevice .Device Percentage)
+         BATTERY_PERCENTAGE=${reading#d }
+         case $(upower_property "" "" OnBattery) in
+             "b true") CABLE_PLUGGED=no ;;
+             "b false") CABLE_PLUGGED=yes ;;
+             *) exit 1 ;;
+         esac
+     fi
+
+     [[ ${BATTERY_PERCENTAGE:-} =~ ^([0-9]{1,3})([.][0-9]+)?$ ]] || exit 1
+     pct=$((10#${BASH_REMATCH[1]}))
+     (( pct <= 100 )) || exit 1
+     [[ ${CABLE_PLUGGED:-} == yes || ${CABLE_PLUGGED:-} == no ]] || exit 1
+
+     state=${XDG_RUNTIME_DIR:?}/notify-battery-levels
+     previous=none
+     if [[ -f $state ]]; then read -r previous < "$state" || previous=none; fi
+
+     level=none
+     if [[ $CABLE_PLUGGED == yes ]]; then
+         if (( pct >= 80 && pct < 85 )) || [[ $previous == high ]]; then
+             level=high
+         fi
+     elif (( pct <= 10 )) || [[ $previous == critical ]]; then
+         level=critical
+     elif (( pct < 20 )) || [[ $previous == low ]]; then
+         level=low
+     fi
+
+     [[ $previous != "$level" ]] || exit 0
+     case $level in
+         low) notify-send -u normal -i battery-low "Battery low ($pct%)" "Plug in soon." ;;
+         critical) notify-send -u critical -t 0 -i battery-caution "Battery critical ($pct%)" "Plug in now." ;;
+         high) notify-send -u normal -i battery-good "Battery charged to $pct%" "Consider unplugging the charger." ;;
+     esac
+     # Record only delivered warnings so a failed notification gets retried.
+     printf '%s\n' "$level" > "$state"
+   #+end_src
+
+   #+begin_src conf :tangle ~/.config/systemd/user/notify-battery-levels.service :mkdirp yes
+     [Unit]
+     Description=Notify on low battery and charging thresholds
+     After=dunst.service
+
+     [Service]
+     Type=oneshot
+     ExecStart=%h/bin/notify-battery-levels.sh
+   #+end_src
+
+   #+begin_src conf :tangle ~/.config/systemd/user/notify-battery-levels.timer :mkdirp yes
+     [Unit]
+     Description=Check laptop charge once a minute
+
+     [Timer]
+     OnActiveSec=5s
+     OnUnitActiveSec=1min
+     AccuracySec=1s
+   #+end_src
 ** Coding-agent attention notifications
    :PROPERTIES:
    :CUSTOM_ID: agent-notify
