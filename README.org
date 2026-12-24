@@ -1108,7 +1108,7 @@
       (keymap-set ewm-mode-map "s-d" #'consult-buffer)
       (keymap-set ewm-mode-map "s-o" (ewm-key #'gjg/other-window :fullscreen))
 
-      (dolist (key '("s-0" "s-1" "s-2" "s-3" "s-b" "s-q" "s-\\"))
+      (dolist (key '("s-0" "s-1" "s-2" "s-3" "s-b" "s-q" "s-." "s-\\"))
         (keymap-set ewm-mode-map key
                     (ewm-key :intercept :fullscreen)))
 
