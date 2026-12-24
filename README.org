@@ -4076,6 +4076,9 @@
      ;;    (inhibit-same-window . t)))
    #+end_src
 ** ghostel
+   Keep terminal input active when clicking, setting the mark or moving
+   point.  Use =C-c C-t= for copy mode and =C-c C-j= to resume typing.
+
    #+begin_src emacs-lisp
      ;; (use-package ghostel
      ;;   :vc (:url "https://github.com/dakra/ghostel" :rev :newest))
@@ -4083,7 +4086,10 @@
        :load-path "~/projects/emacs/ghostel/lisp/"
        :custom
        (ghostel-buffer-name-function 'ghostel-buffer-name-by-directory)
-       (ghostel-tramp-shell-integration t))
+       (ghostel-tramp-shell-integration t)
+       (ghostel-mouse-drag-input-mode nil)
+       (ghostel-mark-activation-input-mode nil)
+       (ghostel-point-leave-input-mode nil))
    #+end_src
 ** Cool let-completion
    Github: https://github.com/gggion/let-completion.el
