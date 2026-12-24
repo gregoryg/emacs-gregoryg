@@ -1015,18 +1015,12 @@
               (fg-heading-4 "#f4a460")
               (bg-hl-line "#262626")))
     #+end_src
-#+begin_src emacs-lisp
-  ;; load the dark theme - (load-theme is equivalent to 'require) - so we have vars and funcs
-  (load-theme (intern gjg/preferred-dark-theme))
-#+end_src
 *** Load default theme
-    Deferred here until all theme tweaks have been applied
-    #+begin_src emacs-lisp :tangle no
-      (gjg/go-dark)
-      ;; (let ((hour (nth 2 (decode-time))))
-      ;;   (if (or (< hour 9) (> hour 16))
-      ;;       (gjg/go-dark)
-      ;;     (gjg/go-light)))
+    Start dark after applying the Modus settings.  EWM publishes the
+    active preference to GTK and browsers when the desktop starts.
+    Use =M-x gjg/go-light= or =M-x gjg/go-dark= to switch them together.
+    #+begin_src emacs-lisp
+      (load-theme (intern gjg/preferred-dark-theme))
     #+end_src
 ** Make things open up in preferred window
    There's a standard way to force niceness from functions that open buffers in random
@@ -1216,6 +1210,7 @@
     (defvar ewm-mode-map)
     (declare-function ewm-key "ewm-input" (&rest args))
     (declare-function gjg-waybar-start "gjg-functions" ())
+    (declare-function gjg/sync-desktop-theme "gjg-functions" ())
 
     (defconst gjg-switch--bindings
       '(("s-m" . gjg/select-music-window)
@@ -1271,6 +1266,7 @@
       (when (bound-and-true-p ewm-mode)
         (gjg-switch-mode 1)
         (let ((default-directory (expand-file-name "~/")))
+          (gjg/sync-desktop-theme)
           (when (and (executable-find "systemctl") (executable-find "dunst"))
             (with-demoted-errors "Notification startup failed: %S"
               (let ((units (if (file-exists-p "~/.config/systemd/user/notify-battery-levels.timer")

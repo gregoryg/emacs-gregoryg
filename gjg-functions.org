@@ -108,29 +108,42 @@ A sort-of package with customization framework.  The famed =gjg= package.
 * Quick theme switching
   :PROPERTIES:
   :ID:       67100837-6b96-46e1-b923-932b31ae1297
+  :CUSTOM_ID: desktop-theme
   :END:
    #+begin_src emacs-lisp
+     (defun gjg/sync-desktop-theme ()
+       "Publish the active preferred theme to GTK and the settings portal."
+       (let ((theme (car custom-enabled-themes)))
+         (when (and (memq theme (list (intern gjg/preferred-dark-theme)
+                                     (intern gjg/preferred-light-theme)))
+                    (executable-find "gsettings"))
+           (let ((dark (eq theme (intern gjg/preferred-dark-theme)))
+                 (default-directory (expand-file-name "~/")))
+             (with-demoted-errors "Desktop theme sync failed: %S"
+               (start-process "gsettings-color" nil "gsettings" "set"
+                              "org.gnome.desktop.interface" "color-scheme"
+                              (if dark "prefer-dark" "prefer-light"))
+               (start-process "gsettings-gtk" nil "gsettings" "set"
+                              "org.gnome.desktop.interface" "gtk-theme"
+                              (if dark "Adwaita-dark" "Adwaita")))))))
+
      (defun gjg/go-dark ()
-       "switch to preferred dark theme - currently specific to modus-themes."
+       "Switch Emacs and the desktop to the preferred dark theme."
        (interactive)
-       (if (s-starts-with? "modus-" gjg/preferred-dark-theme)
+       (if (string-prefix-p "modus-" gjg/preferred-dark-theme)
            (modus-themes-load-theme (intern gjg/preferred-dark-theme))
-         (progn
-           (load-theme (intern gjg/preferred-dark-theme))
-           ((disable-theme gjg/preferred-light-theme))))
-       (start-process "gsettings-color" nil "gsettings" "set" "org.gnome.desktop.interface" "color-scheme" "prefer-dark")
-       (start-process "gsettings-color" nil "gsettings" "set" "org.gnome.desktop.interface" "gtk-theme" "Adwaita-dark"))
+         (load-theme (intern gjg/preferred-dark-theme))
+         (disable-theme (intern gjg/preferred-light-theme)))
+       (gjg/sync-desktop-theme))
 
      (defun gjg/go-light ()
-       "switch to preferred light theme - currently specific to modus-themes."
+       "Switch Emacs and the desktop to the preferred light theme."
        (interactive)
-       (if (s-starts-with? "modus-" gjg/preferred-light-theme)
+       (if (string-prefix-p "modus-" gjg/preferred-light-theme)
            (modus-themes-load-theme (intern gjg/preferred-light-theme))
-         (progn
-           (load-theme (intern gjg/preferred-light-theme))
-           ((disable-theme gjg/preferred-dark-theme))))
-       (start-process "gsettings-color" nil "gsettings" "set" "org.gnome.desktop.interface" "color-scheme" "prefer-light")
-       (start-process "gsettings-color" nil "gsettings" "set" "org.gnome.desktop.interface" "gtk-theme" "Adwaita"))
+         (load-theme (intern gjg/preferred-light-theme))
+         (disable-theme (intern gjg/preferred-dark-theme)))
+       (gjg/sync-desktop-theme))
    #+end_src
 * Register buffer name modeline segment for use in various modeline packages
   :PROPERTIES:
