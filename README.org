@@ -1078,8 +1078,12 @@
       :if (or (featurep 'ewm) (getenv "EWM_MODULE_PATH") (locate-library "ewm-core"))
       :ensure nil
       :load-path "~/projects/emacs/ewm/lisp/"
-      ;; (ewm-output-config '(("DP-1" :width 2560 :height 1440)))
       :config
+      ;; Cross the bottom 320 pixels of the Dell's right edge to the laptop.
+      (setopt ewm-output-config
+              '(("HDMI-A-1" :x 0 :y 0)
+                ("eDP-1" :x 3440 :y 1120)))
+
       ;; launch rofi async with random fave/theme
       (defun gjg/ewm-launch-rofi ()
         "Start the themed rofi application menu without waiting for it."
