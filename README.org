@@ -297,6 +297,8 @@
 
    Daemon startup has no graphical frame yet.  Apply the font to each new
    top-level frame, leaving child frames such as completion popups alone.
+   On PGTK a global face height of 85 shrank Hack 16 to 11 pixels when
+   switching Modus themes.  Let the frame's font determine its height.
 
    Emacs 29 obviates my need for the inc/dec functions in =fontize.el= The key bindings
    for the new-in-Emacs-29 frame font resize functions are
@@ -309,6 +311,8 @@
        (interactive)
        (unless (frame-parent frame)
          (with-selected-frame (or frame (selected-frame))
+           (when (eq window-system 'pgtk)
+             (set-face-attribute 'default t :height 'unspecified))
            (pcase window-system
              ((or 'mac 'ns) (set-frame-font "Source Code Pro-17" t))
              ('w32 (set-face-font 'default "-outline-Source Code Pro-normal-normal-normal-mono-17-*-*-*-c-*-iso8859-1"))
