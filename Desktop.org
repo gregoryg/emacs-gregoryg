@@ -732,6 +732,11 @@
      # DISPLAY=:0.0 /usr/bin/feh --xinerama-index 1 --bg-max --randomize ~/backgrounds/safe/1920x1200/
      # DISPLAY=:0.0 /usr/bin/feh --xinerama-index 0 --bg-max --randomize ~/backgrounds/safe/3440x1440/
 
+     if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -x /usr/bin/wpaperctl ]; then
+         /usr/bin/wpaperctl next-wallpaper
+         exit 0
+     fi
+
      myrandomfile=$(find ~/backgrounds/safe/ -type f | shuf | head -1)
      myrandomfile2=$(find ~/backgrounds/safe/ -type f | shuf | head -1)
      echo ${myrandomfile} > /tmp/last-wallpaper.txt
