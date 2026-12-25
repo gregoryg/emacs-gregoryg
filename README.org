@@ -1082,6 +1082,8 @@
       (setopt ewm-output-config
               '(("HDMI-A-1" :x 0 :y 0)
                 ("eDP-1" :x 3440 :y 1120)))
+      ;; cool feature: dim unfocused windows
+      (setopt ewm-unfocused-alpha 0.8)
 
       ;; launch rofi async with random fave/theme
       (defun gjg/ewm-launch-rofi ()
