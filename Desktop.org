@@ -566,6 +566,73 @@
    #+begin_src bash
      sudo update-alternatives --install /usr/share/xsessions/default.desktop default-xsession.desktop /usr/share/xsessions/emacs.desktop 20
    #+end_src
+** EWM screenshots and OBS Studio
+   :PROPERTIES:
+   :CUSTOM_ID: ewm-capture
+   :END:
+   Install =grim slurp wl-clipboard obs-studio xdg-desktop-portal-gnome=
+   alongside PipeWire and WirePlumber.  Tangle just this subtree.  The
+   [[file:gjg-functions.org::#capture-keys][Print shortcuts]] use screencopy directly.  In OBS, add a PipeWire
+   screen capture source and choose a display or window in the picker.
+
+   #+begin_src bash :tangle ~/bin/ewm-screenshot :mkdirp yes :comments no
+     set -eu
+     save=false
+     if [[ ${1-} == --save ]]; then save=true; shift; fi
+     case "${1-}" in
+         region) geometry=$(slurp) || exit 2
+                 [[ -n $geometry ]] || exit 2
+                 set -- -g "$geometry" ;;
+         -o|-g) [[ $# == 2 && -n $2 ]] || exit 1 ;;
+         *) exit 1 ;;
+     esac
+     image=$(mktemp --suffix=.png)
+     trap 'rm -f -- "$image"' EXIT
+     grim "$@" "$image"
+     [[ -s $image ]]
+     wl-copy --type image/png < "$image"
+     if $save; then
+         pictures=$(xdg-user-dir PICTURES)
+         mkdir -p -- "$pictures"
+         dest=$(mktemp "$pictures/$(date +%Y%m%d_%Hh%Mm%Ss)_grim_XXXXXX.png")
+         cp -- "$image" "$dest"
+     fi
+   #+end_src
+
+   Keep GTK for the existing desktop services.  EWM implements the Mutter
+   interfaces used by GNOME's ScreenCast backend.
+
+   #+begin_src conf :tangle ~/.config/xdg-desktop-portal/ewm-portals.conf :mkdirp yes :comments no
+     [preferred]
+     default=gtk;
+     org.freedesktop.impl.portal.ScreenCast=gnome;
+   #+end_src
+
+   Arch's GNOME portal requires =graphical-session.target=.  When starting
+   from a TTY, let a transient unit hold that target until Emacs exits.
+   Run this after EWM registers its D-Bus interfaces.  A portal started
+   earlier may need to rediscover ScreenCast.
+
+   #+begin_src bash :tangle ~/bin/ewm-portal :mkdirp yes :comments no
+     set -eu
+     [[ ${XDG_CURRENT_DESKTOP-} == ewm && ${1-} =~ ^[1-9][0-9]*$ ]]
+     kill -0 "$1"
+     if ! systemctl --user is-active --quiet graphical-session.target; then
+         systemd-run --user --collect --unit="ewm-session-$1" \
+             --property=BindsTo=graphical-session.target \
+             --property=After=graphical-session.target \
+             /usr/bin/tail --pid="$1" -f /dev/null
+     fi
+     systemctl --user start xdg-desktop-portal-gnome.service
+     sources() {
+         busctl --user get-property org.freedesktop.portal.Desktop \
+             /org/freedesktop/portal/desktop org.freedesktop.portal.ScreenCast AvailableSourceTypes
+     }
+     if ! sources 2>/dev/null; then
+         systemctl --user restart xdg-desktop-portal.service
+         sources
+     fi
+   #+end_src
 ** EWM Wayland session for Plasma Login Manager
    :PROPERTIES:
    :CUSTOM_ID: ewm-session

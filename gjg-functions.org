@@ -391,6 +391,76 @@ A sort-of package with customization framework.  The famed =gjg= package.
                (gjg/add-org-header-ids)
                (f-write (gjg/generate-rdf-from-org) 'utf-8 (concat targetdir "/" (file-name-sans-extension (file-name-nondirectory file)) ".ttl")))))))
    #+end_src
+* EWM screen capture
+  :PROPERTIES:
+  :CUSTOM_ID: capture-keys
+  :END:
+  Tangle the [[file:Desktop.org::#ewm-capture][capture helpers]] first.  =Print= copies the current display,
+  =S-Print= selects a region and =s-Print= copies the visible body of the
+  selected Emacs or GUI window, including anything covering it.  Use
+  =C-u= before a shortcut to also save a PNG in the XDG Pictures directory.
+
+  #+begin_src emacs-lisp
+    (defvar ewm-mode-map)
+    (declare-function ewm-key "ewm-input" (&rest args))
+    (declare-function ewm--frame-output "ewm-frame" (frame))
+    (declare-function ewm--get-frame-origin "ewm-frame" (frame))
+    (declare-function ewm--window-body-logical-rect "ewm-layout" (window &optional scale))
+
+    (defun gjg/ewm-window-geometry (window)
+      "Return the global grim geometry for the visible body of WINDOW."
+      (pcase-let ((`(,ox . ,oy) (ewm--get-frame-origin (window-frame window)))
+                  (`(,x ,y ,w ,h) (ewm--window-body-logical-rect window)))
+        (format "%d,%d %dx%d" (+ ox x) (+ oy y) w h)))
+
+    (defun gjg/ewm-screenshot (save &rest args)
+      "Copy a screenshot using ARGS and optionally SAVE it to Pictures."
+      (let ((default-directory (expand-file-name "~/")))
+        (make-process
+         :name "ewm-screenshot" :noquery t :connection-type 'pipe
+         :buffer "*ewm-screenshot*"
+         :command (append (list (expand-file-name "~/bin/ewm-screenshot"))
+                          (when save '("--save")) args)
+         :sentinel (lambda (proc _event)
+                     (when (memq (process-status proc) '(exit signal))
+                       (pcase (process-exit-status proc)
+                         (0 (message (if save "Screenshot copied and saved" "Screenshot copied")))
+                         (2 (message "Selection cancelled"))
+                         (_ (message "Capture failed. See *ewm-screenshot*"))))))))
+
+    (defun gjg/ewm-screenshot-display (save)
+      "Copy the selected display.  With a prefix, also SAVE the image."
+      (interactive "P")
+      (gjg/ewm-screenshot save "-o" (or (ewm--frame-output (selected-frame))
+                                       (user-error "No EWM output for this frame"))))
+
+    (defun gjg/ewm-screenshot-region (save)
+      "Copy a region selected with slurp.  With a prefix, also SAVE it."
+      (interactive "P")
+      (gjg/ewm-screenshot save "region"))
+
+    (defun gjg/ewm-screenshot-window (save)
+      "Copy the visible window body.  With a prefix, also SAVE it."
+      (interactive "P")
+      (gjg/ewm-screenshot save "-g" (gjg/ewm-window-geometry (selected-window))))
+
+    (defun gjg/ewm-start-capture ()
+      "Bind Print Screen and prepare the EWM screencast portal."
+      (when (bound-and-true-p ewm-mode)
+        (dolist (binding '(("<Print>" . gjg/ewm-screenshot-display)
+                           ("S-<Print>" . gjg/ewm-screenshot-region)
+                           ("s-<Print>" . gjg/ewm-screenshot-window)))
+          (keymap-set ewm-mode-map (car binding) (ewm-key (cdr binding) :fullscreen)))
+        (let ((default-directory (expand-file-name "~/"))
+              (helper (expand-file-name "~/bin/ewm-portal")))
+          (when (and (file-executable-p helper)
+                     (file-exists-p "/usr/lib/xdg-desktop-portal-gnome"))
+            (make-process :name "ewm-portal" :buffer "*ewm-portal*" :noquery t
+                          :connection-type 'pipe
+                          :command (list helper (number-to-string (emacs-pid))))))))
+
+    (add-hook 'ewm-mode-hook #'gjg/ewm-start-capture)
+  #+end_src
 * Choose desktop applications
   :PROPERTIES:
   :CUSTOM_ID: xdg-apps
