@@ -1067,8 +1067,9 @@
      (window-divider-mode 1)
    #+end_src
 * EWM (VERY experimental)
-  Start from a TTY with =gort.sh= in the EWM compositor directory.  Its
-  =--fg-daemon= command loads this config before calling =ewm-start-module=.
+  [[file:Desktop.org::#ewm-session][Register EWM with Plasma Login Manager]] or start from a TTY with
+  =./gort.sh= in the EWM compositor directory.  Both use =--fg-daemon=
+  to load this config before calling =ewm-start-module=.
   The local checkout supplies EWM.  Keep the X11 setup in EXWM.org separate.
 
   #+begin_src emacs-lisp

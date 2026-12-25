@@ -566,6 +566,89 @@
    #+begin_src bash
      sudo update-alternatives --install /usr/share/xsessions/default.desktop default-xsession.desktop /usr/share/xsessions/emacs.desktop 20
    #+end_src
+** EWM Wayland session for Plasma Login Manager
+   :PROPERTIES:
+   :CUSTOM_ID: ewm-session
+   :END:
+   Build the debug compositor with =cargo build --features=screencast=
+   in =~/projects/emacs/ewm/compositor=.  Use the PGTK build of Emacs
+   installed under =/usr/local= and the same init files as =gort.sh=.
+   The session menu is system-wide.  Each user who selects EWM needs
+   the checkout and built module under their own home directory.
+
+   Narrow to this heading with =C-x n s=, run =M-x org-babel-tangle=,
+   then widen with =C-x n w=.  Run the following as your usual user.
+   Only the two install commands require sudo.
+
+   #+begin_src bash :tangle no
+     ~/.local/share/ewm-session/install.sh
+   #+end_src
+
+   At the next graphical login choose *EWM (Emacs Wayland Manager)*.
+   Exit Emacs with =C-x C-c= to end the session.  Keep Plasma available
+   and use =./gort.sh= from the compositor directory on a TTY if needed.
+   Run =~/.local/share/ewm-session/ewm-session --check= to check the
+   module without starting a compositor or loading personal init files.
+
+   Plasma Login Manager runs the login shell before this launcher.
+   Keep its session bus, logind session and SSH agent environment.
+   The noninteractive shell skips the PATH addition in =~/.bashrc=.
+   Use =exec= so the login manager tracks the foreground Emacs process.
+   Upstream's =resources/ewm-session= expects NixOS user units that
+   are absent on this Arch installation.
+
+   #+begin_src bash :tangle ~/.local/share/ewm-session/ewm-session :mkdirp yes :comments no :shebang #!/bin/bash
+     set -eu
+     if (( EUID == 0 )); then
+         echo "Run EWM as the login user." >&2
+         exit 1
+     fi
+     ewm="$HOME/projects/emacs/ewm"
+     emacs=/usr/local/bin/emacs
+     export EWM_MODULE_PATH="$ewm/compositor/target/debug/libewm_core.so"
+     export PATH="${PATH:-/usr/local/bin:/usr/bin}:${HOME}/bin"
+
+     if [[ ! -x $emacs || ! -r $ewm/lisp/ewm.el || ! -r $EWM_MODULE_PATH ]]; then
+         echo "EWM needs $emacs, $ewm/lisp/ewm.el and $EWM_MODULE_PATH" >&2
+         exit 1
+     fi
+     cd "$ewm/compositor"
+     if [[ $# == 1 && $1 == --check ]]; then
+         exec "$emacs" -Q --batch -L "$ewm/lisp" -l ewm --eval \
+             '(unless (and (featurep (quote pgtk)) (featurep (quote ewm-core))
+                           (commandp (quote ewm-start-module)))
+                (error "Check the PGTK Emacs build and EWM module"))'
+     fi
+     if (( $# )); then
+         echo "Usage: ewm-session [--check]" >&2
+         exit 2
+     fi
+     exec "$emacs" --fg-daemon -L "$ewm/lisp" -l ewm -f ewm-start-module
+   #+end_src
+
+   Keep the upstream =DesktopNames= session key, also used by Plasma.
+   Use absolute paths so the greeter can find the launcher before login.
+
+   #+begin_src conf :tangle ~/.local/share/ewm-session/ewm.desktop :mkdirp yes
+     [Desktop Entry]
+     Name=EWM (Emacs Wayland Manager)
+     Comment=Run Emacs as the Wayland compositor
+     Type=Application
+     TryExec=/usr/local/bin/ewm-session
+     Exec=/usr/local/bin/ewm-session
+     DesktopNames=ewm
+   #+end_src
+
+   #+begin_src bash :tangle ~/.local/share/ewm-session/install.sh :mkdirp yes :comments no :shebang #!/bin/bash
+     set -eu
+     cd "$HOME/.local/share/ewm-session"
+     ./ewm-session --check
+     sudo install -Dm755 ewm-session /usr/local/bin/ewm-session
+     sudo install -Dm644 ewm.desktop /usr/share/wayland-sessions/ewm.desktop
+   #+end_src
+
+   To unregister this session, remove only =/usr/share/wayland-sessions/ewm.desktop=
+   and =/usr/local/bin/ewm-session=.  The TTY launcher is independent.
 ** OpenSSH agent for all user sessions
    Use the OpenSSH agent supplied by =openssh-client= as a socket-activated
    =systemd --user= service.  TTY, EXWM, and conventional desktop sessions all
