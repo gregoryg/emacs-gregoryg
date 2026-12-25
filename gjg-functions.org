@@ -904,6 +904,24 @@ A sort-of package with customization framework.  The famed =gjg= package.
                (call-process-shell-command (concat pgm "-command -lock"))
                (message (concat "Fun: " pgm "-command -lock")))
            (message "No screen saver program found."))))
+
+     (defun gjg/lock-screen ()
+       (interactive)
+       (let* ((pgm
+               (cond ((string-empty-p (getenv "WAYLAND_DISPLAY"))
+                      (or (and gjg/screensaver-program (executable-find gjg/screensaver-program) (concat gjg/screensaver-program "-command"))
+                          (executable-find "xfce4-screensaver-command")
+                          (executable-find "xscreensaver-command")
+                          ))
+                     ((memq window-system '(x pgtk))
+                      (executable-find "swaylock"))
+                     ))
+              (cmd (if (string-equal (substring pgm (- (length pgm) 8)) "-command")
+                       (concat pgm " -lock")
+                     pgm)))
+         (if cmd
+             (call-process-shell-command cmd)
+           (message "No screen saver program found."))))
    #+end_src
 * Odds and ends
   :PROPERTIES:
