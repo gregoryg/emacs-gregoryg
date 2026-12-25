@@ -1163,7 +1163,38 @@
 ** Assure directories are created before tangling
    #+begin_src bash
      mkdir -p ~/.local/share/applications ~/.local/share/pixmaps/
-     sudo update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/bin/firefox 50
+     if command -v update-alternatives >/dev/null; then
+         sudo update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/bin/firefox 50
+     fi
+   #+end_src
+** Open a website in a separate browser window
+   :PROPERTIES:
+   :CUSTOM_ID: browser-window
+   :END:
+   Most web shortcuts use =xdg-open=.  Home Assistant and YouTube request a
+   separate window in the current browser.  Look up the URL handler on each
+   launch so changing the [[file:gjg-functions.org::#xdg-apps][default browser]] takes effect immediately.
+   For other handlers, leave window placement to the application.
+
+   #+begin_src bash :tangle ~/bin/xdg-browser-window :mkdirp yes :comments no
+     set -eu
+     if [[ $# != 1 || ! $1 =~ ^https?://.+ ]]; then
+         echo "Usage: xdg-browser-window HTTP(S)-URL" >&2
+         exit 2
+     fi
+     browser=$(xdg-mime query default "x-scheme-handler/${1%%:*}" || true)
+     case "$browser" in
+         google-chrome.desktop|com.google.Chrome.desktop) program=google-chrome-stable ;;
+         chromium.desktop) program=chromium ;;
+         firefox.desktop) program=firefox ;;
+         firefox-esr.desktop) program=firefox-esr ;;
+         zen-browser.desktop) program=/usr/local/bin/zen ;;
+         *) exec xdg-open "$1" ;;
+     esac
+     if command -v "$program" >/dev/null; then
+         exec "$program" --new-window "$1"
+     fi
+     exec xdg-open "$1"
    #+end_src
 ** Images referred to in the files below
    These images are to be placed in =~/.local/share/pixmaps/=
@@ -1470,11 +1501,11 @@
      [Desktop Entry]
      Name=Home Assistant
      Comment=HomeAssistant of 2 Moonz
-     Exec=x-www-browser --new-window https://homeassistant.magichome
+     Exec=/home/gregj/bin/xdg-browser-window https://homeassistant.magichome
      Icon= /home/gregj/.local/share/pixmaps/homeassistant.png
      Terminal=false
      Type=Application
-     Categories=Automation;
+     Categories=Network;X-Automation;
    #+end_src
 ** Home Assistant Community Website
    #+begin_src conf :tangle ~/.local/share/applications/home-assistant-community.desktop
@@ -2095,11 +2126,11 @@
      [Desktop Entry]
      Name=YouTube
      Comment=
-     Exec=x-www-browser --new-window https://youtube.com
+     Exec=/home/gregj/bin/xdg-browser-window https://youtube.com
      Icon= /home/gregj/.local/share/pixmaps/youtube-logo.png
      Terminal=false
      Type=Application
-     Categories=Video;yt
+     Categories=AudioVideo;Video;X-yt;
    #+end_src
 ** YouTube - My Channel
    #+begin_src conf :tangle ~/.local/share/applications/youtube-channel.desktop

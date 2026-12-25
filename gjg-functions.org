@@ -391,6 +391,129 @@ A sort-of package with customization framework.  The famed =gjg= package.
                (gjg/add-org-header-ids)
                (f-write (gjg/generate-rdf-from-org) 'utf-8 (concat targetdir "/" (file-name-sans-extension (file-name-nondirectory file)) ".ttl")))))))
    #+end_src
+* Choose desktop applications
+  :PROPERTIES:
+  :CUSTOM_ID: xdg-apps
+  :END:
+  =M-x gjg/select-default-application= sets a persistent XDG association.
+  Pick a category or enter a MIME type.  =M-x gjg/select-default-browser=
+  goes straight to the web browser choices.  This affects ordinary links,
+  including the [[file:Desktop.org::#browser-window][new-window shortcuts]].  The browser-gt commands still use Chrome.
+
+  =M-x gjg/open-with= opens a Dired entry, an Org file or web link, a URL
+  at point, or the visited file once.  Use a prefix argument to pick a
+  different local file.  Choose from registered handlers using ordinary
+  Emacs completion.  No desktop settings change on this path.
+
+  #+begin_src emacs-lisp
+    (require 'xdg)
+    (require 'browse-url)
+    (require 'subr-x)
+    (declare-function dired-get-filename "dired" (&optional localp no-error-if-not-filep))
+    (declare-function org-element-context "org-element" ())
+    (declare-function org-element-lineage "org-element" (datum &optional types with-self))
+    (declare-function org-element-property "org-element" (property element))
+
+    (defconst gjg/xdg-categories
+      '(("Web browser" "x-scheme-handler/https" "x-scheme-handler/http"
+         "text/html" "application/xhtml+xml")
+        ("PDF viewer" "application/pdf")
+        ("File manager" "inode/directory")
+        ("Email client" "x-scheme-handler/mailto")
+        ("Image viewer (PNG)" "image/png")
+        ("Image viewer (JPEG)" "image/jpeg")
+        ("Video player (MP4)" "video/mp4")
+        ("Text editor" "text/plain")))
+
+    (defun gjg/xdg-mime (&rest args)
+      "Run xdg-mime locally with ARGS and return its trimmed output."
+      (let ((default-directory (expand-file-name "~/")))
+        (with-temp-buffer
+          (unless (equal 0 (apply #'call-process "xdg-mime" nil t nil args))
+            (user-error "xdg-mime %s failed: %s" (car args) (string-trim (buffer-string))))
+          (string-trim (buffer-string)))))
+
+    (defun gjg/xdg-applications (mime)
+      "Return completion labels and desktop IDs for installed handlers of MIME."
+      (let ((default-directory (expand-file-name "~/"))
+            apps)
+        (dolist (file (xdg-mime-apps mime) (mapcar #'cdr (nreverse apps)))
+          (when-let* ((entry (ignore-errors (xdg-desktop-read-file file)))
+                      (name (gethash "Name" entry))
+                      (exec (gethash "Exec" entry))
+                      (program (or (gethash "TryExec" entry)
+                                   (car (ignore-errors (split-string-and-unquote exec)))))
+                      ((not (equal (gethash "Hidden" entry) "true")))
+                      ((executable-find program)))
+            ;; Prefer the visible Chrome ID over its NoDisplay alias.  Mail
+            ;; and image handlers may have only a NoDisplay entry.
+            (let* ((key (cons name exec))
+                   (id (file-name-nondirectory file))
+                   (app (cons (format "%s  (%s)" name id) id)))
+              (unless (and (assoc key apps) (equal (gethash "NoDisplay" entry) "true"))
+                (setf (alist-get key apps nil nil #'equal) app)))))))
+
+    (defun gjg/read-xdg-application (mime)
+      "Read an application for MIME, showing the current default."
+      (let ((apps (gjg/xdg-applications mime)))
+        (unless apps (user-error "No installed handlers for %s" mime))
+        (let* ((id (gjg/xdg-mime "query" "default" mime))
+               (current (car (rassoc id apps)))
+               (prompt (format "%s [%s]: " mime (if (string-empty-p id) "unset" id))))
+          (or (cdr (assoc (completing-read prompt apps nil t nil nil current) apps))
+              (user-error "No application selected")))))
+
+    (defun gjg/select-default-application (category)
+      "Set the default handler for CATEGORY or a literal MIME type."
+      (interactive (list (completing-read "Application category or MIME type: "
+                                          gjg/xdg-categories)))
+      (let* ((types (or (cdr (assoc category gjg/xdg-categories))
+                        (and (string-match-p
+                              "\\`[[:alnum:]][[:alnum:].+-]*/[[:alnum:]][[:alnum:]._+-]*\\'"
+                              category)
+                             (list category))
+                        (user-error "Choose a category or enter a MIME type")))
+             (id (gjg/read-xdg-application (car types))))
+        (apply #'gjg/xdg-mime "default" id types)
+        (dolist (type types)
+          (unless (equal id (gjg/xdg-mime "query" "default" type))
+            (user-error "Check associations: %s did not switch to %s" type id)))
+        (message "%s now uses %s" category id)))
+
+    (defun gjg/select-default-browser ()
+      "Choose the default browser for web links and HTML files."
+      (interactive)
+      (gjg/select-default-application "Web browser"))
+
+    (defun gjg/open-with-target ()
+      "Find a local file or URL at point, falling back to the visited file."
+      (or (and (derived-mode-p 'dired-mode) (dired-get-filename nil t))
+          (when-let* (((derived-mode-p 'org-mode))
+                      (link (org-element-lineage (org-element-context) '(link) t)))
+            (pcase (org-element-property :type link)
+              ("file" (org-element-property :path link))
+              ((or "https" "http" "mailto") (org-element-property :raw-link link))
+              (_ (user-error "Unsupported Org link type"))))
+          (thing-at-point 'url t)
+          buffer-file-name))
+
+    (defun gjg/open-with (target)
+      "Open TARGET once with a chosen application.  With a prefix, read a file."
+      (interactive (list (or (and (not current-prefix-arg) (gjg/open-with-target))
+                             (read-file-name "Open with: " nil nil t))))
+      (let* ((scheme (and (string-match "\\`\\(https?\\|mailto\\):" target)
+                          (downcase (match-string 1 target))))
+             (file (unless scheme (expand-file-name target)))
+             (default-directory (expand-file-name "~/")))
+        (when (and file (or (file-remote-p file) (not (file-exists-p file))))
+          (user-error "Choose an existing local file or directory"))
+        (let* ((mime (if scheme (concat "x-scheme-handler/" scheme)
+                       (gjg/xdg-mime "query" "filetype" file)))
+               (id (gjg/read-xdg-application mime))
+               (uri (if scheme target (browse-url-file-url file))))
+          (unless (equal 0 (call-process "gtk-launch" nil nil nil id uri))
+            (user-error "Could not launch %s" id)))))
+  #+end_src
 * Switch to an application or launch it
   :PROPERTIES:
   :CUSTOM_ID: app-switch

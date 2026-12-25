@@ -2063,6 +2063,12 @@
      ;; 		      )))
    #+end_src
 *** Open file in relevant OS app
+    On Linux, =C-;= opens marked files with their default handlers.
+    Use =M-x gjg/open-with= to choose an app just for the item at point,
+    or =M-x gjg/select-default-application= to [[file:gjg-functions.org::#xdg-apps][change a desktop default]].
+    =M-x gjg/select-default-browser= sets the HTTP, HTTPS, HTML and XHTML
+    handlers together.  These commands use =xdg-mime= and =gtk-launch=.
+
 #+begin_src emacs-lisp
   ;; swiped from Gilaras Drakeson <gilaras@gmail.com>
   (defcustom gjg/os-open "xdg-open"
