@@ -130,7 +130,7 @@
          level=low
      fi
 
-     [[ $previous != "$level" ]] || exit 0
+     # [[ $previous != "$level" ]] || exit 0
      case $level in
          low) notify-send -u normal -i battery-low "Battery low ($pct%)" "Plug in soon." ;;
          critical) notify-send -u critical -t 0 -i battery-caution "Battery critical ($pct%)" "Plug in now." ;;
